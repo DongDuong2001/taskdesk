@@ -337,12 +337,12 @@ export function runCommand(cmd: string, args: string[], o: { cwd: string; env?: 
     let out = '';
     let timedOut = false;
     const child = spawn(cmd, args, { cwd: o.cwd, env: o.env ?? (process.env as Record<string, string>), detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    const add = (d: Buffer) => {
-      out += d.toString('utf8');
+    const add = (d: string) => {
+      out += d;
       if (out.length > OUT_MAX * 4) out = `${out.slice(0, OUT_MAX)}${out.slice(-OUT_MAX * 2)}`;
     };
-    child.stdout.on('data', add);
-    child.stderr.on('data', add);
+    child.stdout.setEncoding('utf8').on('data', add);
+    child.stderr.setEncoding('utf8').on('data', add);
     const kill = () => {
       try {
         if (child.pid) process.kill(-child.pid, 'SIGKILL');
