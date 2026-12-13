@@ -16,6 +16,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { DATA_DIR, broadcast } from './store.ts';
 import { macFocusFilter } from './macfocus.ts';
+import { readBytes } from './routes/router.ts';
 import { TabClaims } from './tabclaims.ts';
 import { CdpCaller, Redactor, USES_TAB } from './cdpmux.ts';
 import { fillTab, type FillRequest, type FillResult } from './loginfill.ts';
@@ -508,6 +509,7 @@ export function attachBridgeExtension(person: string | null, ws: WebSocket) {
     } catch {
       return;
     }
+    if (!m) return; // the JSON `null`: reading a field of it here would end the service
     if (m.ping) {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ pong: 1 }));
       return;
@@ -687,6 +689,7 @@ export function attachBridgeClient(person: string | null, ws: WebSocket, opts: {
     } catch {
       return;
     }
+    if (!m) return;
     if (!b.ext || b.ext.readyState !== WebSocket.OPEN) {
       fail(m.id, 'Your Chrome extension is not connected. Open Settings › Your computer to connect Chrome.');
       return;
@@ -1156,11 +1159,9 @@ export async function handleChromeBridgePair(req: http.IncomingMessage, res: htt
     res.end(JSON.stringify(body));
   };
   if (req.method !== 'POST' || !ext) return send(403, { error: 'Only the Taskdesk Chrome extension can pair.' });
-  let body = '';
-  for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 4096) return send(413, { error: 'too large' });
-  }
+  const data = await readBytes(req, 4096);
+  if (!data) return send(413, { error: 'too large' });
+  const body = data.toString('utf8');
   let code = '';
   try {
     code = String((JSON.parse(body) as { code?: unknown }).code ?? '');
