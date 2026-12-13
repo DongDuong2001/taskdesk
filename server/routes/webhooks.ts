@@ -28,7 +28,7 @@ import {
   webhookTaskNote,
 } from '../webhooks.ts';
 import { idempotent } from '../idempotency.ts';
-import { allowedHost, expandHome, json, readBody, requestHost, route, type Router } from './router.ts';
+import { allowedHost, expandHome, json, readBody, readBytes, requestHost, route, type Router } from './router.ts';
 import { replyTaskFromWebhook, startTaskFromWebhook } from './tasks.ts';
 
 const byAgent = (ctx: Ctx) => ctx.actor.kind === 'agent' || !!ctx.via;
@@ -85,18 +85,9 @@ export function webhookBase(req: http.IncomingMessage): { url: string; public: b
 }
 
 async function readRawBody(req: http.IncomingMessage, limit: number): Promise<{ ok: true; raw: string } | { ok: false; status: 413; error: string }> {
-  let size = 0;
-  const chunks: Buffer[] = [];
-  for await (const chunk of req) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    size += buf.length;
-    if (size > limit) {
-      req.resume();
-      return { ok: false, status: 413, error: `Webhook payload exceeds ${limit} bytes.` };
-    }
-    chunks.push(buf);
-  }
-  return { ok: true, raw: Buffer.concat(chunks).toString('utf8') };
+  const data = await readBytes(req, limit);
+  if (!data) return { ok: false, status: 413, error: `Webhook payload exceeds ${limit} bytes.` };
+  return { ok: true, raw: data.toString('utf8') };
 }
 
 export type WebhookDispatchDeps = {
