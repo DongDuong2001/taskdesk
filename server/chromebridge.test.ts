@@ -461,3 +461,28 @@ test('a pair code made for the relay counts only through that relay\'s port', ()
   const plain = cb.issuePairCode('wim');
   assert.equal(cb.redeemPairCode('wim', plain.code, Date.now(), 41000), null, 'a Tailscale code never through a relay');
 });
+
+test('a message that is the JSON null is ignored, from the extension and from an agent', async () => {
+  cb._resetChromeBridges();
+  const token = cb.getOrCreateBridgeToken('vera');
+  const agents = new WebSocketServer({ noServer: true });
+  const srv = http.createServer((_req, res) => res.writeHead(404).end());
+  srv.on('upgrade', (req, sock, head) => {
+    if (req.url === '/agent') agents.handleUpgrade(req, sock, head, (ws) => cb.attachBridgeClient('vera', ws, { label: 'agent' }));
+    else cb.handleChromeBridgeUpgrade(req, sock, head, { person: 'vera', actor: { kind: 'person', person: 'vera' } } as never);
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `ws://127.0.0.1:${(srv.address() as import('node:net').AddressInfo).port}`;
+  const origin = 'chrome-extension://abcdefghijklmnopabcdefghijklmnop';
+  for (const connect of [() => new WebSocket(`${base}/chromebridge?token=${token}`, { headers: { origin } }), () => new WebSocket(`${base}/agent`)]) {
+    const ws = connect(); // one at a time: an open event fired before we listen is lost
+    await new Promise<void>((r) => ws.once('open', () => r()));
+    ws.send('null');
+    ws.ping(); // answered only after the message before it was handled
+    await new Promise<void>((r) => ws.once('pong', () => r()));
+    ws.close();
+  }
+  agents.close();
+  await new Promise<void>((r) => srv.close(() => r()));
+  cb._resetChromeBridges();
+});
