@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PassThrough } from 'node:stream';
 import type { Socket } from 'node:net';
-import { PipeTransport, SocketTransport } from './cdpmux.ts';
+import { PipeTransport, SocketTransport, CdpMux } from './cdpmux.ts';
 
 test('the Chrome pipe preserves UTF-8 across arbitrary byte boundaries and multiple frames', () => {
   const input = new PassThrough();
@@ -33,4 +33,8 @@ test('the host socket can split a character across the handshake and the next re
   await Promise.resolve();
   socket.write(data.subarray(1));
   assert.deepEqual(messages, ['東京']);
+});
+
+test('an agent that sends the JSON null is ignored', () => {
+  assert.doesNotThrow(() => CdpMux.prototype.fromClient.call({ dead: false } as never, { closed: false } as never, 'null'));
 });
