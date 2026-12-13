@@ -683,3 +683,16 @@ test('a private session on the Mac gets a login of the server; what its Mac repo
   assert.equal((await accounts.loginFor('ann'))?.accountId, 'one');
   agent.stopMacAgent();
 });
+
+test('a computer that sends the JSON null does not end the service', async () => {
+  agent.stopMacAgent();
+  from = '100.64.0.201';
+  login = 'ann@example.com';
+  const { WebSocket } = await import('ws');
+  const ws = new WebSocket(`ws+unix:${sock}:/macchannel`, { headers: { 'x-taskdesk': '1' } });
+  await new Promise<void>((r, j) => (ws.once('open', () => r()), ws.once('error', j)));
+  ws.send('null');
+  ws.ping(); // answered only after the message before it was handled
+  await new Promise<void>((r) => ws.once('pong', () => r()));
+  ws.close();
+});
