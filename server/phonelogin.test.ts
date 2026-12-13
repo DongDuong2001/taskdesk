@@ -8,6 +8,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { until } from './testuntil.ts';
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'td-phonelogin-'));
 process.env.TASKDESK_DATA = path.join(TMP, 'data');
@@ -139,4 +140,36 @@ test('the rest of the server browser stays off the phone', async () => {
   assert.equal((await call('/api/browser/default/import/x', 'POST', LOGIN)).status, 404);
   assert.equal((await call('/api/macbrowser')).status, 404);
   assert.equal((await call('/api/macbrowser/send', 'POST', { site: 'example.com' })).status, 404);
+});
+
+// Node takes its own error listener off an upgraded socket: without one, a client that drops (the answer unread, or
+// while whois runs) ends the whole service.
+async function dropUpgrade(token: string | null, peer: string, ready: (sock: import('node:stream').Duplex) => unknown, whois: () => Promise<undefined>) {
+  const handler = mobileUpgrade(() => {}, whois);
+  let held: import('node:stream').Duplex | undefined;
+  const s = http.createServer();
+  s.on('upgrade', (req, socket, head) => {
+    Object.defineProperty(socket, 'remoteAddress', { value: peer });
+    handler(req, (held = socket), head);
+  });
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+  const auth = token ? `Authorization: Bearer ${token}\r\n` : '';
+  const c = net.connect((s.address() as net.AddressInfo).port, '127.0.0.1', () =>
+    c.write(`GET /browser/ann HTTP/1.1\r\nHost: x\r\n${auth}Connection: Upgrade\r\nUpgrade: websocket\r\n\r\n`),
+  );
+  c.on('error', () => {});
+  await until('the upgrade is under way', () => held && ready(held), 5_000);
+  c.resetAndDestroy();
+  await until('the server sees the reset', () => held?.destroyed, 5_000);
+  s.close();
+}
+
+test('a client without a token that drops before reading the refusal does not end the service', async () => {
+  await dropUpgrade(null, '100.64.0.2', (sock) => sock.writableEnded, async () => undefined);
+});
+
+test('a phone that drops while whois runs does not end the service', async () => {
+  let release: ((login: undefined) => void) | undefined;
+  await dropUpgrade(bobToken, '100.64.0.2', () => release, () => new Promise<undefined>((r) => (release = r)));
+  release!(undefined);
 });
