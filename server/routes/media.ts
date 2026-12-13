@@ -8,7 +8,7 @@ import { LOCAL_CTX, type Ctx } from '../ctx.ts';
 import { openSafe, type Opened } from '../safefile.ts';
 import { safeFileName } from '../filenames.ts';
 import type { Router } from './router.ts';
-import { allowedHost, json, route } from './router.ts';
+import { allowedHost, json, readBytes, route } from './router.ts';
 import { DATA_DIR, eventPatches, getTask, listTasks, rawEvents, type ChatEvent } from '../store.ts';
 import { can, personHome } from '../authz.ts';
 import { getPerson, isMultiplayer, listPeople } from '../people.ts';
@@ -32,19 +32,14 @@ export function writeUnique(dir: string, name: string, buf: Buffer): string {
 
 /** Saves a dropped or pasted file under ~/.taskdesk/uploads/<day>/ so the agent can read it by path. */
 async function saveUpload(req: http.IncomingMessage, name: string, person: string | null): Promise<{ path: string; name: string; size: number }> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > UPLOAD_LIMIT) throw new Error('The file is larger than 50 MB.');
-    chunks.push(chunk as Buffer);
-  }
+  const data = await readBytes(req, UPLOAD_LIMIT);
+  if (!data) throw new Error('The file is larger than 50 MB.');
   const safe = safeFileName(name, 'file');
   // Several people: each one's uploads in a folder of their own, so /media knows whose a file is (sendMedia).
   const dir = path.join(uploadsDir(person), new Date().toISOString().slice(0, 10));
   fs.mkdirSync(dir, { recursive: true });
-  const file = writeUnique(dir, `${Date.now().toString(36)}-${safe}`, Buffer.concat(chunks));
-  return { path: file, name: safe, size };
+  const file = writeUnique(dir, `${Date.now().toString(36)}-${safe}`, data);
+  return { path: file, name: safe, size: data.length };
 }
 
 export function register(router: Router) {
