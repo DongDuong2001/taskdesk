@@ -9,6 +9,7 @@ import { cleanMcp, getSettings, type McpRule, type McpSettings } from './setting
 import { isMultiplayer, type Person } from './people.ts';
 import { DATA_DIR } from './store.ts';
 import { kitHome, listConnectors, type KitPerson } from './kit.ts';
+import { setAside } from './setaside.ts';
 
 const CLAUDE_JSON = path.join(os.homedir(), '.claude.json');
 
@@ -135,10 +136,14 @@ const rulesFile = (person: string) => path.join(DATA_DIR, 'people', person, 'mcp
 
 /** The person's folder rules (first time: the ones the migration copied into their settings.json). */
 export function personRules(person: string): McpSettings {
+  const file = rulesFile(person);
   try {
-    return cleanMcp(JSON.parse(fs.readFileSync(rulesFile(person), 'utf8')));
-  } catch {
-    // none saved yet
+    const saved: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)) throw new SyntaxError('not an object');
+    return cleanMcp(saved);
+  } catch (e) {
+    // Only a missing file is none saved yet; one that does not read is kept aside, not saved over.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') setAside(file, e);
   }
   try {
     const s = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'people', person, 'settings.json'), 'utf8')) as { mcp?: unknown };
@@ -149,6 +154,7 @@ export function personRules(person: string): McpSettings {
 }
 
 export function savePersonRules(person: string, v: unknown): McpSettings {
+  personRules(person); // keeps a damaged file aside before it is written over
   const clean = cleanMcp(v);
   const file = rulesFile(person);
   fs.mkdirSync(path.dirname(file), { recursive: true });
