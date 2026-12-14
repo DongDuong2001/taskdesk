@@ -16,6 +16,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { Ctx } from './ctx.ts';
 import { DATA_DIR, broadcast } from './store.ts';
 import { macFocusFilter } from './macfocus.ts';
+import { readBytes } from './routes/router.ts';
 import { TabClaims } from './tabclaims.ts';
 import { CdpCaller, Redactor, USES_TAB } from './cdpmux.ts';
 import { fillTab, type FillRequest, type FillResult } from './loginfill.ts';
@@ -1156,11 +1157,9 @@ export async function handleChromeBridgePair(req: http.IncomingMessage, res: htt
     res.end(JSON.stringify(body));
   };
   if (req.method !== 'POST' || !ext) return send(403, { error: 'Only the Taskdesk Chrome extension can pair.' });
-  let body = '';
-  for await (const chunk of req) {
-    body += chunk;
-    if (body.length > 4096) return send(413, { error: 'too large' });
-  }
+  const data = await readBytes(req, 4096);
+  if (!data) return send(413, { error: 'too large' });
+  const body = data.toString('utf8');
   let code = '';
   try {
     code = String((JSON.parse(body) as { code?: unknown }).code ?? '');
