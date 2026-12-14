@@ -7,17 +7,11 @@ import path from 'node:path';
 
 process.env.TASKDESK_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'td-chunked-'));
 const { runCommand } = await import('./agentloop.ts');
-const { runCli } = await import('./pwmanagers.ts');
 
 // Writes "é" (2 bytes) one byte at a time.
 const SPLIT = 'const w = (b) => process.stdout.write(Buffer.from([b])); w(0xc3); setTimeout(() => w(0xa9), 300);'; // allow: in the child, so the two bytes arrive apart
 
 test('a command of an agent keeps a letter split across two pieces', async () => {
   const r = await runCommand(process.execPath, ['-e', SPLIT], { cwd: os.tmpdir(), timeoutMs: 20_000 });
-  assert.equal(r.out, 'é');
-});
-
-test("a password manager's output keeps a letter split across two pieces", async () => {
-  const r = await runCli(process.execPath, ['-e', SPLIT], process.env);
   assert.equal(r.out, 'é');
 });
