@@ -632,7 +632,16 @@ export async function inbound(person: string | null, ch: ChannelId, m: InMsg): P
     text = `(Replying to: "${qt.length > 300 ? `${qt.slice(0, 299)}…` : qt}")\n${text}`;
   }
   if (m.files?.length) text = `${text}\n\nAttached files (open them with the Read tool):\n${m.files.map((f) => `- ${f}`).join('\n')}`.trim();
-  const voice = m.audio ? saveVoice(await wavOf(m.audio), person).id : undefined;
+  // A voice note that cannot be converted (no ffmpeg) never takes the words sent with it along.
+  let voice: string | undefined;
+  if (m.audio) {
+    try {
+      voice = saveVoice(await wavOf(m.audio), person).id;
+    } catch (e) {
+      console.error(`[chat] voice: ${(e as Error).message}`);
+      void say(person, ownWords(person, '⚠️ Taskdesk could not read your voice message (voice messages need ffmpeg on the computer Taskdesk runs on).'), [], { via: channel(ch) });
+    }
+  }
   if (!text && !voice) return;
   const ref = m.pick ? undefined : fileRef(person, ch, m.native);
   const at = Date.now();
