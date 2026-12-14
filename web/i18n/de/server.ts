@@ -453,6 +453,7 @@ export const DE_SERVER: Record<string, string> = {
   'That question is closed already.': 'Diese Frage ist schon geschlossen.',
   '⚠️ Taskdesk could not take this message ({error}).': '⚠️ Taskdesk konnte diese Nachricht nicht annehmen ({error}).',
   '⚠️ Taskdesk could not start the chat ({error}).': '⚠️ Taskdesk konnte den Chat nicht starten ({error}).',
+  '⚠️ Taskdesk could not read your voice message (voice messages need ffmpeg on the computer Taskdesk runs on).': '⚠️ Taskdesk konnte deine Sprachnachricht nicht lesen (Sprachnachrichten brauchen ffmpeg auf dem Computer, auf dem Taskdesk läuft).',
   'Linked. This chat is your Taskdesk agent now. Write to start. /help shows the commands.': 'Verknüpft. Dieser Chat ist jetzt dein Taskdesk-Agent. Schreib, um zu starten. /help zeigt die Befehle.',
   'Linked. This chat is your Taskdesk agent now. Write or send a voice note to start. /help shows the commands.': 'Verknüpft. Dieser Chat ist jetzt dein Taskdesk-Agent. Schreib oder schick eine Sprachnachricht, um zu starten. /help zeigt die Befehle.',
   'Linked. This chat is your Taskdesk agent now. Write to start. /taskdesk help shows the commands.': 'Verknüpft. Dieser Chat ist jetzt dein Taskdesk-Agent. Schreib, um zu starten. /taskdesk help zeigt die Befehle.',
