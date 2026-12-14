@@ -2,7 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import type http from 'node:http';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { failed, readBody } from './routes/router.ts';
 
 const read = (raw: string) => readBody(Readable.from([raw]) as unknown as http.IncomingMessage);
@@ -28,4 +29,13 @@ test('objects, batches (the MCP endpoint) and an empty body are read', async () 
   assert.deepEqual(await read('{"a":1}'), { a: 1 });
   assert.deepEqual(await read('[{"id":1}]'), [{ id: 1 }]);
   assert.deepEqual(await read(''), {});
+});
+
+test('the answer to a body that is too large reaches the client', async () => {
+  const server = http.createServer((req, res) => void readBody(req, 100).catch((e: Error) => res.writeHead(413).end(e.message)));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`, { method: 'POST', body: 'x'.repeat(5 * 1024 * 1024) });
+  assert.equal(res.status, 413);
+  assert.match(await res.text(), /too large/);
+  server.close();
 });
