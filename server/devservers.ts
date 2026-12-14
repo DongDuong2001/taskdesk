@@ -259,10 +259,10 @@ export async function readLaunch(task: Task): Promise<{ root: string; configs: D
   return { root, ...parseLaunch(rest.slice(nl + 1)) };
 }
 
-/** Whether something accepts connections on 127.0.0.1:port. */
+/** Whether something accepts connections on localhost:port (IPv4 or IPv6: Vite may listen on ::1 only). */
 export function portAnswers(port: number, timeout = 1000): Promise<boolean> {
   return new Promise((resolve) => {
-    const s = net.connect({ host: '127.0.0.1', port });
+    const s = net.connect({ host: 'localhost', port });
     const end = (v: boolean) => (s.destroy(), resolve(v));
     s.setTimeout(timeout, () => end(false));
     s.once('connect', () => end(true));
