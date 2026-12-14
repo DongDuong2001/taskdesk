@@ -174,22 +174,27 @@ const BODY_LIMIT = 1024 * 1024;
 /** The caller's mistake: answered with 400. */
 class BadRequest extends Error {}
 
+/** The request's body, or null when it is over `limit` bytes. A body that is too large is still read to the end
+ *  (nothing kept): leaving the loop early destroys the connection, and the caller's answer never arrives. */
+export async function readBytes(req: http.IncomingMessage, limit: number): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.from(chunk as Uint8Array);
+    bytes += buf.length;
+    if (bytes > limit) chunks.length = 0;
+    else chunks.push(buf);
+  }
+  return bytes > limit ? null : Buffer.concat(chunks);
+}
+
 /** Answers a route's error. */
 export const failed = (res: http.ServerResponse, err: unknown) => json(res, err instanceof BadRequest ? 400 : 500, { error: err instanceof Error ? err.message : String(err) });
 
 export async function readBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of req) {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-    bytes += buf.length;
-    if (bytes > limit) {
-      req.destroy();
-      throw new Error('The request is too large.');
-    }
-    chunks.push(buf);
-  }
-  const raw = Buffer.concat(chunks).toString('utf8');
+  const data = await readBytes(req, limit);
+  if (!data) throw new Error('The request is too large.');
+  const raw = data.toString('utf8');
   if (!raw) return {};
   let body: unknown;
   try {
