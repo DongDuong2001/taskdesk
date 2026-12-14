@@ -206,3 +206,12 @@ test('Taskdesk’s own replies in the chat follow the person’s language: a com
     ],
   );
 });
+
+test('a voice note that cannot be converted keeps the words sent with it', async () => {
+  sent.length = 0;
+  await ch.inbound(null, 'email', { text: '/new', audio: Buffer.from('no audio') });
+  await settle();
+  const texts = sent.map((m) => m.parts.join('\n'));
+  assert.match(texts[0], /ffmpeg/);
+  assert.match(texts[1], /fresh chat/);
+});
