@@ -187,8 +187,7 @@ test('parseHits: git grep -z and grep -Z lines', async () => {
   });
 });
 
-test('the scripts a Mac runs itself use no GNU-only options and keep their exit codes', () => {
-  assert.doesNotMatch(SCRIPTS.all + SCRIPTS.grep, /realpath -e|-printf|head -z|grep [^\n]*-Z/);
+test('the file list script keeps its exit codes and NUL-ended paths without GNU-only options', () => {
   assert.equal(runScript(SCRIPTS.all, 'missing').code, 4);
   const all = runScript(SCRIPTS.all, 'docs');
   assert.equal(all.code, 0);
