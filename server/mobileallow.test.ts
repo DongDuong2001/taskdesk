@@ -68,15 +68,29 @@ test('the phone reads and changes the personal switches, dictation choices and p
   assert.equal(ok('POST', '/api/settings/personal'), true);
   assert.equal(ok('DELETE', '/api/settings/personal'), false);
   assert.equal(ok('POST', '/api/settings/personal/x'), false);
+  // Settings › App › Agents may use the clipboard: read through /personal, changed through its own route.
+  assert.equal(ok('POST', '/api/settings/clipboard'), true);
+  assert.equal(ok('GET', '/api/settings/clipboard'), false);
   assert.equal(ok('GET', '/api/speech/prefs'), true);
   assert.equal(ok('POST', '/api/speech/prefs'), true);
-  for (const p of ['/api/speech', '/api/speech/machine', '/api/speech/key', '/api/speech/test', '/api/speech/prefs/x', '/api/speech/models/x/download']) {
+  for (const p of ['/api/speech/machine', '/api/speech/learn', '/api/speech/openrouter-models', '/api/speech/prefs/x', '/api/speech/models/x/download', '/api/speech/models/x/cancel', '/api/speech/models/x/delete', '/api/speech/models/x', '/api/speech/models/x/use/y', '/api/speech/key/x', '/api/speech/test/x']) {
     assert.equal(ok('GET', p), false, `GET ${p}`);
     assert.equal(ok('POST', p), false, `POST ${p}`);
   }
   assert.equal(ok('GET', '/api/profile-picture'), true);
   assert.equal(ok('POST', '/api/profile-picture'), true);
   assert.equal(ok('DELETE', '/api/profile-picture'), false);
+});
+
+test('Settings › Voice on the phone: the status, using a local model, the cloud key and a test recording, as on the web', () => {
+  assert.equal(ok('GET', '/api/speech'), true);
+  assert.equal(ok('POST', '/api/speech'), false);
+  assert.equal(ok('POST', '/api/speech/models/parakeet-v3/use'), true);
+  assert.equal(ok('GET', '/api/speech/models/parakeet-v3/use'), false);
+  assert.equal(ok('POST', '/api/speech/key'), true);
+  assert.equal(ok('GET', '/api/speech/key'), false);
+  assert.equal(ok('POST', '/api/speech/test'), true);
+  assert.equal(ok('GET', '/api/speech/test'), false);
 });
 
 test('the phone may read and save the favourite models, not the other settings', () => {
@@ -135,12 +149,34 @@ test('the phone reads providers, adds one (the route lets only an admin add more
   // mode run) takes keys only in its env file, so there it stays off the phone.
   assert.equal(ok('POST', '/api/providers/openrouter/key'), process.env.TASKDESK_MODE !== 'server');
   for (const [m, p] of [
-    ['POST', '/api/providers/openrouter'],
-    ['POST', '/api/providers/openrouter/delete'],
-    ['POST', '/api/providers/antigravity/login'],
     ['POST', '/api/providers/openrouter/refresh'],
     ['GET', '/api/providers/openrouter/open-models'],
+    ['POST', '/api/providers/openrouter/authorize'],
+    ['POST', '/api/providers/catalog'],
+    ['GET', '/api/providers/openrouter/delete'],
+    ['GET', '/api/providers/codex/login'],
+    ['POST', '/api/providers/codex/login/t1'],
+    ['GET', '/api/providers/codex/login/t1/code'],
+    ['POST', '/api/providers/codex/login/t1/other'],
+    ['POST', '/api/providers/codex/login/t1/code/x'],
+    ['POST', '/api/providers/codex/status'],
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+});
+
+test("the phone uses a provider's menu and Add provider as the web: the list, edit, remove, email, order, sign-in", () => {
+  // The routes decide who may: Edit and Remove an admin only on a shared server (routes/accounts.ts editsProviders).
+  for (const [m, p] of [
+    ['GET', '/api/providers/catalog'],
+    ['GET', '/api/providers/codex/status'],
+    ['POST', '/api/providers/openrouter'],
+    ['POST', '/api/providers/openrouter/delete'],
+    ['POST', '/api/providers/codex/email'],
+    ['POST', '/api/providers/codex/account-order'],
+    // Codex or Antigravity without a terminal: start it, follow its page and code, send the code Google shows.
+    ['POST', '/api/providers/antigravity/login'],
+    ['GET', '/api/providers/antigravity/login/t1'],
+    ['POST', '/api/providers/antigravity/login/t1/code'],
+  ] as const) assert.equal(ok(m, p), true, `${m} ${p}`);
 });
 
 test('the phone reads the models and sets the model of a task, nothing more', () => {
@@ -474,5 +510,17 @@ test('the phone may check a connector and set its level (the route refuses agent
     ['POST', '/api/logins/level/x'],
     ['POST', '/api/logins/finish'],
     ['GET', '/api/logins/redirect'],
+  ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
+});
+
+test('Settings parity: Settings › GitHub on the phone reads and changes the GitHub App and signs out (the routes refuse agents)', () => {
+  assert.equal(ok('GET', '/api/github/app'), true);
+  assert.equal(ok('POST', '/api/github/app'), true);
+  assert.equal(ok('POST', '/api/github/logout'), true);
+  for (const [m, p] of [
+    ['GET', '/api/github/logout'],
+    ['DELETE', '/api/github/app'],
+    ['POST', '/api/github/app/x'],
+    ['POST', '/api/github/logout/x'],
   ] as const) assert.equal(ok(m, p), false, `${m} ${p}`);
 });

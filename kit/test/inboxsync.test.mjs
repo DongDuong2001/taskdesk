@@ -51,6 +51,36 @@ test('stripQuoted: a quote header in another language goes by its shape, the per
   assert.equal(s.stripQuoted('Le 14, écris à Ada <ada@example.com> :\nelle a le devis.'), 'Le 14, écris à Ada <ada@example.com> :\nelle a le devis.')
 })
 
+test('stripQuoted: Outlook\'s header block goes by its shape in any language, with everything below it', () => {
+  for (const [from, sent, date, to, subject] of [
+    ['De :', 'Envoyé :', 'lundi 14 décembre 2026 10:15', 'À :', 'Objet :'],
+    ['De:', 'Enviado el:', 'lunes, 14 de diciembre de 2026 10:15', 'Para:', 'Asunto:'],
+    ['Lähettäjä:', 'Lähetetty:', 'maanantai 14. joulukuuta 2026 10.15', 'Vastaanottaja:', 'Aihe:'],
+    ['差出人:', '送信日時:', '2026年12月14日 10:15', '宛先:', '件名:'],
+    ['From:', 'Sent:', 'Monday, December 14, 2026 10:15 AM', 'To:', 'Subject:'],
+  ]) {
+    const block = [`${from} Jane Weber <jane@example.com>`, `${sent} ${date}`, `${to} Max <max@example.com>; Ada <ada@example.com>`, `${subject} Pilot`]
+    // Right below the reply, below Outlook's own line, and with the empty lines that a mail in HTML only can have
+    assert.equal(s.stripQuoted(`Merci.\n\n${block.join('\n')}\n\nOld mail`), 'Merci.', from)
+    assert.equal(s.stripQuoted(`Merci.\n\n________________________________\n${block.join('\n')}\n\nOld mail`), 'Merci.', from)
+    assert.equal(s.stripQuoted(`Merci.\n\n${block.join('\n\n')}\n\nOld mail`), 'Merci.', from)
+  }
+  // A long list of recipients goes on below "To", and Cc comes before the subject
+  assert.equal(s.stripQuoted('Ok.\nDe : Jane <jane@example.com>\nEnvoyé : lundi 14 décembre 2026 10:15\nÀ : Max <max@example.com>;\nAda <ada@example.com>\nCc : Bob <bob@example.com>\nObjet : Pilot\n\nOld mail'), 'Ok.')
+})
+
+test('stripQuoted: lines with labels that the person typed are not Outlook\'s header', () => {
+  for (const own of [
+    'Contact : Ada <ada@example.com>\nDate : 14 décembre 2026 10:15\nLieu : Bruxelles\nSujet : le devis', // a place, no recipient
+    'Contact : Ada <ada@example.com>\nAdjoint : Max <max@example.com>\nDate : 14 décembre 2026 10:15\nSujet : le devis', // another order
+    'De : Ada <ada@example.com>\nDate : 14.12.2026\nPour : Max <max@example.com>\nSujet : le devis', // a day without a time
+    'De : Ada <ada@example.com>\nDate : 14 décembre 2026 10:15\nPour : Max <max@example.com>\nÀ demain !', // no fourth field
+    'Écris à Ada <ada@example.com>\nRendez-vous : 14 décembre 2026 10:15\nCopie : Max <max@example.com>\nSujet : le devis', // a sentence
+  ]) assert.equal(s.stripQuoted(`Bonjour,\n${own}\nMerci`), `Bonjour,\n${own}\nMerci`)
+  // A line of underscores that is not above such a header stays
+  assert.equal(s.stripQuoted('Un\n________________\nDeux'), 'Un\n________________\nDeux')
+})
+
 test('isAutoAddress: the no_reply underscore form is automatic (#2307)', () => {
   assert.equal(s.isAutoAddress('no_reply@example.com'), true)
 })
@@ -241,6 +271,36 @@ function fakeApis() {
   }
   return { fetcher, asked }
 }
+
+test('runSync: the person\'s own answer written in Gmail itself (SENT, not INBOX) brings its conversation in', async () => {
+  fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: { 'google-work': { recipe: 'google', type: 'stdio', email: 'me@example.com', env: { USER_GOOGLE_EMAIL: 'me@example.com', WORKSPACE_MCP_CREDENTIALS_DIR: '${TASKDESK_KIT_HOME}/google' } } } }))
+  fs.mkdirSync(path.join(dir, 'google'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'google', 'me@example.com.json'), JSON.stringify({ token: 'ya29.ok', expiry: '2999-01-01T00:00:00Z', refresh_token: 'r', client_id: 'c', token_uri: 'https://oauth2.googleapis.com/token' }))
+  // t1: Jane asked (INBOX), the person answered in Gmail (SENT only). t2: a new mail the person sent, not in the inbox.
+  const t1 = { id: 't1', messages: [msg('m1', 'Jane <jane@example.com>', 'Can we talk price?'), msg('m2', 'Me <me@example.com>', 'Sure, Friday', ['SENT'])] }
+  const t2 = { id: 't2', messages: [msg('m3', 'Me <me@example.com>', 'Lunch?', ['SENT'])] }
+  const labels = []
+  const fetcher = async url => {
+    const u = new URL(url)
+    const ok = j => new Response(JSON.stringify(j), { status: 200 })
+    if (u.pathname.endsWith('/profile')) return ok({ emailAddress: 'me@example.com', historyId: '600' })
+    if (u.pathname.endsWith('/history')) {
+      const label = u.searchParams.get('labelId')
+      labels.push(label)
+      return ok({ historyId: '600', history: label === 'SENT' ? [{ messagesAdded: [{ message: { id: 'm2', threadId: 't1' } }, { message: { id: 'm3', threadId: 't2' } }] }] : [] })
+    }
+    if (u.pathname.endsWith('/threads/t1')) return ok(t1)
+    if (u.pathname.endsWith('/threads/t2')) return ok(t2)
+    if (u.pathname.endsWith('/threads')) return ok({ threads: [{ id: 't1' }] }) // the inbox mirror
+    return new Response('{}', { status: 404 })
+  }
+  const r = (await s.runSync({ sources: [{ id: 'g', channel: 'email', connector: 'google-work', account: 'me@example.com', cursor: '590' }] }, { fetcher, dir, now: 1796690100_000 })).results[0]
+  assert.equal(r.error, undefined, r.error)
+  assert.deepEqual(labels, ['INBOX', 'SENT'])
+  assert.deepEqual([r.ok, r.catchup, r.cursor], [true, undefined, '600'])
+  assert.deepEqual(r.threads.map(t => t.ext), ['t1'], 'only the conversation in the inbox')
+  assert.deepEqual(r.threads[0].messages.map(m => [m.id, m.fromMe]), [['m1', false], ['m2', true]], 'the answer is there: answeredToDone can close it')
+})
 
 test('runSync: Gmail and Slack end to end, cursors, an old cursor, an unsupported channel', async () => {
   fs.writeFileSync(path.join(dir, 'connectors.json'), JSON.stringify({ connectors: {

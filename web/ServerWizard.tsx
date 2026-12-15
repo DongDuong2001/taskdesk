@@ -19,6 +19,7 @@ import { helpPrompt } from './setupprompt.ts';
 import { isTyping } from './typing.ts';
 import { RENT, KEY_SETUP, company, recommendedHost, inEurope, type Answers, type Ctx, type Flow, type ScreenId } from './setupflow.ts';
 import { setupApp, type CreateView, type SetupModel, type SetupProvider } from './setupapp.ts';
+import { DEMO_OPEN_URL, demoHere, tryKey } from './demolink.ts';
 
 /** S2: the hosting companies Taskdesk rents a server at (electron/cloudcreate.cjs), with one line each. */
 const HOSTS: { id: string; name: string; note: string }[] = [
@@ -107,6 +108,16 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
   const [showLog, setShowLog] = useState(false);
   const [showText, setShowText] = useState(false);
   const [startErr, setStartErr] = useState('');
+  // Taskdesk Cloud, the hosted version: the desktop app offers it only on the edge channel (electron/cloudsignin.cjs).
+  const [cloudOn, setCloudOn] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void app?.cloudAvailable?.().then((on) => live && setCloudOn(!!on)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [app]);
+  const openCloud = useCallback(() => void app?.openCloud?.().catch(() => {}), [app]);
 
   const say = (t: string) => {
     setFlash(t);
@@ -303,6 +314,12 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
   };
 
   if (at === 'where') {
+    // The demo (web/demo.html) before any server: only on the desktop app's own copy of this page (where.html of
+    // taskdesk-app://local), which can open it (electron/main.cjs openDemo).
+    const demoOn = ctx.app && !ctx.onServer && demoHere(location.protocol);
+    const openDemo = () => {
+      location.href = DEMO_OPEN_URL;
+    };
     // One clear recommendation (rent a server, Taskdesk sets it up) with its own primary button; a server the person
     // already has (Taskdesk not on it yet, or already on it) sits behind "I already have a server" (E), and each of
     // those two goes straight on, so nobody has to understand VPS or invite links to get started.
@@ -340,9 +357,19 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
               ))}
             </div>
           </TourMore>
+          {cloudOn && (
+            <Button variant="ghost" size="sm" className="tw-local" onClick={openCloud} tip={tr('Taskdesk runs the server for you: sign in to Taskdesk Cloud (C)')}>
+              {tr('Taskdesk Cloud (hosted)')}
+            </Button>
+          )}
           {ctx.canLocal && (
             <Button variant="ghost" size="sm" className="tw-local" onClick={() => setWarn(true)} tip={tr('Agents run only while this computer is on (H)')}>
               {tr('Only on this computer (not recommended)')}
+            </Button>
+          )}
+          {demoOn && (
+            <Button variant="ghost" size="sm" className="tw-local" onClick={openDemo} tip={tr('Try Taskdesk with sample tasks first. Nothing leaves this computer (D)')}>
+              {tr('Try the demo')}
             </Button>
           )}
         </>
@@ -360,9 +387,19 @@ export function ServerWizard({ flow, ctx, go, jump, back, leave, warn, setWarn, 
           go({ where: own[Number(e.key) - 1].id });
           return true;
         }
+        if (cloudOn && k === 'c') {
+          e.preventDefault();
+          openCloud();
+          return true;
+        }
         if (ctx.canLocal && k === 'h') {
           e.preventDefault();
           setWarn(true);
+          return true;
+        }
+        if (demoOn && tryKey(e)) {
+          e.preventDefault();
+          openDemo();
           return true;
         }
         return false;

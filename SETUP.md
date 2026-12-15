@@ -159,7 +159,7 @@ Building it with your own Apple team, step by step (free or paid, push optional)
    - To set these once: put the `KEY=value` lines (`TASKDESK_BUNDLE_ID`, `TASKDESK_PAIR`, `TASKDESK_TEAM`, `TASKDESK_DEVICE`, `TASKDESK_OTA`, `TASKDESK_OTA_URL`, `TASKDESK_PUSH`) into `~/.taskdesk/mobile.env`. `TASKDESK_PUSH=off` builds without push at once (default `auto`: with push, else without). The environment wins over the file. With a custom bundle id, push notifications on the server need `TASKDESK_APNS_TOPIC=<that id>`.
 3. Another iPhone, or pair again: `pnpm mobile:pair` shows a QR code; scan it on the app's pairing screen (or with the Camera app) and confirm in the app. Whoever has the token controls Taskdesk and so this computer: never share the QR code. To make a new token (unpairs all phones): delete `~/.taskdesk/mobile-token`, `pnpm restart`, pair again.
 
-Dictation (the mic button): Taskdesk makes the text (on the Mac whisper.cpp, needs §5 dictation; on a server OpenAI), then the AI clean-up. While you speak, the text box shows a quick preview from the iPhone's own speech recognizer (Settings › Sessions › Voice › Live text: German + English, German or English; with German + English, English goes to Apple's speech server). The final text replaces it; when Taskdesk cannot transcribe, the preview stays. Send during dictation waits for the final text.
+Dictation (the mic button): Taskdesk makes the text (on the Mac whisper.cpp, needs §5 dictation; on a server OpenAI), then the AI clean-up. While you speak, the text box shows a quick preview from the iPhone's own speech recognizer (Settings › Voice › Live text: German + English, German or English; with German + English, English goes to Apple's speech server). The final text replaces it; when Taskdesk cannot transcribe, the preview stays. Send during dictation waits for the final text.
 
 With a free Apple ID the app runs for 7 days; then run `pnpm mobile:install` again. To update the app: `git pull`, then `pnpm mobile:install`. The app polls while it is open.
 
@@ -175,7 +175,7 @@ Check: the app shows the same tasks as the desktop app.
 2. Pair: in the web UI `⇧I` (or `⌘K` → "Connect phone…") shows your QR code; the app's pairing screen scans it (or paste the pairing link). Settings › Unpair this phone forgets it again.
 3. Push needs the server's `TASKDESK_SECRET_FCM_KEY` (docs/android.md, "Push"); without it the app works and says that notifications are off.
 
-"Try the demo" on the pairing screen runs the whole app with sample tasks on the phone alone. Building it yourself: [docs/android.md](docs/android.md); releases and the Play Console: [docs/maintainers/android.md](docs/maintainers/android.md).
+"Try the demo" on the pairing screen runs the whole app with sample tasks on the phone alone (the same sample tasks as the desktop app's "Try the demo", `web/demo.json`). Building it yourself: [docs/android.md](docs/android.md); releases and the Play Console: [docs/maintainers/android.md](docs/maintainers/android.md).
 
 ## 6b2. Windows desktop app (optional)
 
@@ -196,7 +196,7 @@ changes on master (`.github/workflows/desktop-release.yml`); the app takes the f
 rolling `desktop-edge`, or the beta or stable release `vX.Y.Z…` itself (`electron/updater.cjs`).
 
 The app starts at sign-in, links and sign-ins open in your default browser, and the menu keys use Ctrl instead of ⌘. Mac only: private sessions, the
-claude.ai sign-in copy for the preview, and fn dictation (Ctrl+Alt+D works; for another app the text is left on the
+claude.ai sign-in copy for the local browser, and fn dictation (Ctrl+Alt+D works; for another app the text is left on the
 clipboard).
 
 **Computer use (Cua Driver):** while the app shows a server, it installs [Cua Driver](https://github.com/trycua/cua)
@@ -371,7 +371,7 @@ Warning: with the lid closed the Mac keeps running, also in a bag. Turn it off w
 open ~/Applications/Taskdesk.app
 ```
 
-The welcome tour starts on the first open, the same on every computer: in the desktop app first "Your agents need a computer that never sleeps" (set up a server or connect to one with its invite link; Windows shows this before any server is set). Then a one-minute keyboard practice in the app's own layout with demo tasks, until nothing needs you (S skips it). Then it asks for the person's name (agents use it) and how they use Taskdesk (everyday work or software development; this sets the Developer tools switch in Settings › App), installs what Taskdesk needs (on a computer, not on a server), connects a model account (required on a server; on a computer "Connect later" leaves it on the checklist), asks whether agents may use apps on this computer (computer use: on a Mac, and in the desktop app on Windows or Linux once it is on a server; a Mac then shows its two permissions, Windows installs Cua Driver only after a yes) and ends with a launch screen whose main button starts the setup task. Then the app opens the setup task with its checklist (⇧S). **Person:** go through it (about 3 minutes). 
+The welcome tour starts on the first open, the same on every computer: in the desktop app first "Your agents need a computer that never sleeps" (set up a server or connect to one with its invite link; Windows shows this before any server is set; its "Try the demo" (D), like the start page's, opens the app with sample tasks, answered on this computer alone, and ⇧⌘L leaves it). Then a one-minute keyboard demo in the app's own layout with the demo's sample tasks (the same as the desktop app's and the phone apps' "Try the demo", `web/demo.json`), until nothing needs you (S skips it). Then it asks for the person's name (agents use it) and how they use Taskdesk (everyday work or software development; this sets the Developer tools switch in Settings › App), installs what Taskdesk needs (on a computer, not on a server), connects a model account (required on a server; on a computer "Connect later" leaves it on the checklist), asks whether agents may use apps on this computer (computer use: on a Mac, and in the desktop app on Windows or Linux once it is on a server; a Mac then shows its two permissions, Windows installs Cua Driver only after a yes) and ends with a launch screen whose main button starts the setup task. Then the app opens the setup task with its checklist (⇧S). **Person:** go through it (about 3 minutes).
 
 Check: the tour's agent connection screen says "Your agents can think." Then start one small task (for example "Tell me which git repos are in ~/Source") and see that it ends with a done card.
 
