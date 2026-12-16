@@ -17,7 +17,7 @@
 
 const BASE = '/api/taskdesk-push/v1';
 const MAX_BODY = 8 * 1024;
-export const LIMITS = { registerPerHour: 20, sendPerHour: 200, sendPerDay: 2000 };
+export const LIMITS = { registerPerHour: 20, sendPerHour: 200, sendPerDay: 2000, authFailPerHour: 30 };
 const HOSTS = { production: 'https://api.push.apple.com', development: 'https://api.sandbox.push.apple.com' };
 const TOKEN_RE = /^[0-9a-f]{64,200}$/;
 const FCM_TOKEN_RE = /^[A-Za-z0-9_:-]{100,4096}$/;
@@ -221,11 +221,47 @@ async function over(db, key, limit, seconds) {
 
 // ---------- routes ----------
 
-async function register(req, env) {
+async function readJsonBody(req) {
+  if (!req.body) return { data: null, tooLarge: false };
+  const reader = req.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY) {
+        await reader.cancel().catch(() => {});
+        return { data: null, tooLarge: true };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { data: null, tooLarge: false };
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.byteLength;
+  }
+  try {
+    return { data: JSON.parse(new TextDecoder().decode(out)), tooLarge: false };
+  } catch {
+    return { data: null, tooLarge: false };
+  }
+}
+
+async function ipKey(req, prefix) {
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
+  return `${prefix}:${(await sha256(ip)).slice(0, 32)}`;
+}
+
+async function register(req, env, body) {
   // Only a hash of the address, and only in the hourly counter.
-  if (await over(env.DB, `ip:${(await sha256(ip)).slice(0, 32)}`, LIMITS.registerPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '3600' });
-  const b = checkRegister(await req.json().catch(() => null));
+  if (await over(env.DB, await ipKey(req, 'ip'), LIMITS.registerPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '3600' });
+  const b = checkRegister(body);
   if (b.error) return json(400, { ok: false, ...b });
   if (b.platform === 'fcm' && !fcmAccount(env)) return json(501, { ok: false, error: 'platform_not_supported' });
   const handle = randomId(18);
@@ -245,11 +281,14 @@ async function device(env, handle, secret) {
   return row;
 }
 
-async function send(req, env) {
-  const s = checkSend(await req.json().catch(() => null));
+async function send(req, env, body) {
+  const s = checkSend(body);
   if (s.error) return json(400, { ok: false, ...s });
   const row = await device(env, s.handle, s.secret);
-  if (!row) return json(401, { ok: false, error: 'unknown' });
+  if (!row) {
+    if (await over(env.DB, await ipKey(req, 'auth'), LIMITS.authFailPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '600' });
+    return json(401, { ok: false, error: 'unknown' });
+  }
   if ((await over(env.DB, `h:${s.handle}`, LIMITS.sendPerHour, 3600)) || (await over(env.DB, `h:${s.handle}`, LIMITS.sendPerDay, 86400))) {
     return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '600' });
   }
@@ -288,11 +327,15 @@ async function sendAndroid(env, row, s) {
   return json(502, { ok: false, error: 'google_refused', reason: r.reason ?? String(r.status) });
 }
 
-async function unregister(req, env) {
-  const b = await req.json().catch(() => null);
+async function unregister(req, env, body) {
+  const b = body;
   if (!b || typeof b.handle !== 'string' || typeof b.secret !== 'string' || !ID_RE.test(b.handle) || !ID_RE.test(b.secret)) return json(400, { ok: false, error: 'invalid' });
   const row = await device(env, b.handle, b.secret);
-  if (row) await env.DB.prepare('DELETE FROM devices WHERE handle = ?').bind(b.handle).run();
+  if (!row) {
+    if (await over(env.DB, await ipKey(req, 'auth'), LIMITS.authFailPerHour, 3600)) return json(429, { ok: false, error: 'rate_limited' }, { 'retry-after': '600' });
+    return json(200, { ok: true });
+  }
+  await env.DB.prepare('DELETE FROM devices WHERE handle = ?').bind(b.handle).run();
   return json(200, { ok: true });
 }
 
@@ -306,9 +349,11 @@ export default {
     if (Number(req.headers.get('content-length') ?? 0) > MAX_BODY) return json(413, { ok: false, error: 'too_large' });
     if (env.PAUSED === '1') return json(503, { ok: false, error: 'paused' }, { 'retry-after': '600' });
     try {
-      if (url.pathname === `${BASE}/register`) return await register(req, env);
-      if (url.pathname === `${BASE}/send`) return await send(req, env);
-      if (url.pathname === `${BASE}/unregister`) return await unregister(req, env);
+      const { data: body, tooLarge } = await readJsonBody(req);
+      if (tooLarge) return json(413, { ok: false, error: 'too_large' });
+      if (url.pathname === `${BASE}/register`) return await register(req, env, body);
+      if (url.pathname === `${BASE}/send`) return await send(req, env, body);
+      if (url.pathname === `${BASE}/unregister`) return await unregister(req, env, body);
     } catch (e) {
       console.error(`relay error: ${e instanceof Error ? e.name : 'unknown'}`); // never the request
       return json(500, { ok: false, error: 'internal' });
