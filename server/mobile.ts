@@ -358,7 +358,7 @@ async function pushRoute(ctx: Ctx, req: http.IncomingMessage, res: http.ServerRe
     }
   }
   if (action === 'remove') {
-    if (typeof body.token === 'string') removeDevice(body.token);
+    if (typeof body.token === 'string') removeDevice(body.token, ctx.person);
     forgetPhoneSeen(ctx.person);
     return json(res, 200, { ok: true });
   }
