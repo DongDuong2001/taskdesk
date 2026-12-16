@@ -3,7 +3,7 @@ import { openRouterCallback } from './accounts.ts';
 // Connectors (MCP servers) per folder, and finishing a connector's OAuth sign-in.
 // Multiplayer: everything is the signed-in person's own: their taskdesk (run as their Linux user, kit.ts) for the
 // connectors, keys and gateway logins, and their own folder rules.
-import { actingPerson } from '../authz.ts';
+import { actingPerson, isAdmin } from '../authz.ts';
 import type http from 'node:http';
 import type { Router } from './router.ts';
 import { DEMO, DEMO_SERVERS, json, meshName, readBody, requestHost, route } from './router.ts';
@@ -205,6 +205,7 @@ export function register(router: Router) {
       }
     }
     if (parts[1] === 'oauth-callback' && method === 'POST') {
+      if (isMultiplayer() && !isAdmin(ctx)) return json(res, 403, { error: 'Forbidden' });
       const body = await readBody(req);
       return json(res, 200, await finishCallback(String(body.url ?? '')));
     }
