@@ -39,13 +39,13 @@ export const viaSocket = (req: http.IncomingMessage) => socketConns.has(req.sock
  * sends Host: localhost and the real name in X-Forwarded-Host, so that one counts there (missing = no host). */
 export function requestHost(req: http.IncomingMessage): string {
   const raw = viaSocket(req) ? req.headers['x-forwarded-host'] : req.headers.host;
-  if (typeof raw !== 'string' || raw.includes(',')) return '';
-  return raw.replace(/:\d+$/, '');
+  if (typeof raw !== 'string' || raw.includes(',') || /[\s@\0]/.test(raw.trim())) return '';
+  return raw.trim().toLowerCase().replace(/:\d+$/, '');
 }
 
 export const allowedHost = (req: http.IncomingMessage) => {
   const host = requestHost(req);
-  return LOCAL_HOSTS.includes(host) || PUBLIC_HOSTS.includes(host.toLowerCase());
+  return LOCAL_HOSTS.includes(host) || PUBLIC_HOSTS.some((h) => h.toLowerCase() === host);
 };
 /** The server's name on its Taskdesk network (docs/mesh.md), when it has one. */
 const MESH_NAME = meshName();
@@ -64,7 +64,7 @@ export function originAllowed(origin: string, hosts: string[], mesh: string | nu
   const o = origin.toLowerCase();
   if (mesh && (o === `http://${mesh}` || o === `http://${mesh}:80`)) return true;
   const m = /^https:\/\/([a-z0-9.-]+)(:\d+)?$/.exec(o);
-  return !!m && hosts.includes(m[1]);
+  return !!m && hosts.some((h) => h.toLowerCase() === m[1]);
 }
 export const allowedOrigin = (origin: string) => originAllowed(origin, PUBLIC_HOSTS, MESH_NAME);
 
@@ -160,15 +160,23 @@ export function jsonCachedBy(req: http.IncomingMessage, res: http.ServerResponse
 const BODY_LIMIT = 1024 * 1024;
 
 export async function readBody(req: http.IncomingMessage, limit = BODY_LIMIT): Promise<Record<string, unknown>> {
-  let raw = '';
+  const chunks: Buffer[] = [];
+  let bytes = 0;
   for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > limit) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buf.length;
+    if (bytes > limit) {
       req.destroy();
       throw new Error('The request is too large.');
     }
+    chunks.push(buf);
   }
-  return raw ? JSON.parse(raw) : {};
+  if (!bytes) return {};
+  const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Expected a JSON object.');
+  }
+  return parsed as Record<string, unknown>;
 }
 
 export function expandHome(p: string, home = os.homedir()) {
