@@ -28,7 +28,7 @@ import { handleEngineMcp } from './enginemcp.ts';
 import { runMigrations } from './migrate.ts';
 import { DATA_DIR, broadcast, getTask, indexPrs, isHiddenTask, listTasks, onChange } from './store.ts';
 import { syncOfferCard } from './handover.ts';
-import { attachTerminal } from './terminal.ts';
+import { attachTerminal, stopAllTerminals } from './terminal.ts';
 import { startMobile } from './mobile.ts';
 import { notifyPerson, notifyTodo, startPush } from './push.ts';
 import { startWhatsApp } from './whatsapp.ts';
@@ -695,6 +695,7 @@ if (isServer()) {
       .then(() => Promise.race([stopBrowsers().catch(() => {}), new Promise((r) => setTimeout(r, 8_000))]))
       // Local connectors (chrome-devtools-mcp, …) end before the service does, not in its cgroup after it (issue #249).
       .then(() => stopConnectors().catch(() => 0))
+      .then(() => stopAllTerminals().catch(() => {}))
       .finally(() => {
         flushUsage();
         // op's helpers are in sessions of their own; ended here, they cannot trip systemd's final kill (issue #249).
