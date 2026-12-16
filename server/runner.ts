@@ -29,7 +29,7 @@ import { combinePicks, earlyCheckDue, earlyPrompt, earlySystem, judgeModel, pars
 import { logRoute } from './routelog.ts';
 import { afterRun, doneBackToWorkflows, gateDecision, gateFailure, isFailedEnd, isQuietEnd, jobConnectors, quietLineToHide, limitServers, quietNote, runGate, statePath, workflowEnd } from './schedgate.ts';
 import { jobLast } from './worklist.ts';
-import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
+import { uploadCopyName, uploadFileAllowed, uploadPaths } from './uploadpaths.ts';
 import { isAgentCommand, shownCommands, type SessionCommand } from '../web/slash.ts';
 import { type AskEv, answerNote, cardBeforeAnswer, closedNote, asksQuestion, leftNote, stateBefore } from './asks.ts';
 import { asPerson, currentPerson, getSettings, macTasksOf, useMacOf, userName } from './settings.ts';
@@ -1676,10 +1676,13 @@ function uploadsForSession(task: Task, place: Place, owner: Person | null, messa
  */
 async function shareUploads(owner: Person, cwd: string, taskId: string, message: string, incognito = false): Promise<string> {
   const root = path.join(DATA_DIR, 'uploads') + path.sep;
-  const isFile = (p: string) => { const real = path.resolve(p); return real.startsWith(root) && !!fs.statSync(real, { throwIfNoEntry: false })?.isFile(); };
+  const multi = isMultiplayer();
+  const resolveAllowed = (p: string) => uploadFileAllowed(p, DATA_DIR, owner.id, taskId, multi, (id) => getTask(id)?.owner);
+  const isFile = (p: string) => resolveAllowed(p) !== null;
   let out = message;
   for (const from of [...uploadPaths(message, root, isFile), ...taskVoiceFiles(message, taskId)]) {
-    const real = path.resolve(from);
+    const real = resolveAllowed(from);
+    if (!real) continue;
     const name = uploadCopyName(real);
     // runAs throws on a bad person or folder: then the file keeps its path, as for a failed copy.
     const ok = await new Promise<boolean>((resolve) => {
