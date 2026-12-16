@@ -146,6 +146,9 @@ export type Task = {
   limitLogin?: boolean | null;
   /** The wait is for a model: no Claude login (or other provider) was ever connected (pending 'limit', loginfail.ts). */
   limitNoModel?: boolean | null;
+  /** The wait is for a model-specific/partial limit (e.g. seven_day_opus): the account itself stays ready for other
+   *  models, so auto-resume must wait until limitResetsAt instead of retrying every 30s. */
+  limitPartial?: boolean | null;
   /** On the person's Mac: since when the task waits for the Mac to connect again (runner.ts `waitForMac`). */
   macWait?: number | null;
   /** Server first, then the person's computer (placement.ts): the turn a person's message started waits for room on
