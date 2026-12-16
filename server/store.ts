@@ -532,6 +532,13 @@ export const shownTasks = () => tasks.filter((t) => !isHiddenTask(t));
 export const tasksFor = (person: string | null) => tasks.filter((t) => !isHiddenTask(t) || person === null || t.owner === person);
 export const getTask = (id: string): Task | undefined => byId.get(id);
 
+/** Removes server-internal relay state (including any per-task MCP token) before sending a task to clients. */
+export function sanitizeTaskForClient<T extends { relay?: unknown }>(task: T): Omit<T, 'relay'> {
+  if (!('relay' in task) || task.relay === undefined) return task;
+  const { relay: _relay, ...rest } = task;
+  return rest;
+}
+
 /** A task id as the service makes them: 8 hex digits. */
 export const isTaskId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f]{8}$/.test(id);
 
