@@ -25,17 +25,49 @@ const SCREEN = '2560x1600x24';
  * Starts Xvfb on a free display (it picks the number itself, -displayfd) and keeps it running (same number after a
  * crash). Resolves to ":<n>", or null when it could not start.
  */
-export function startDisplay(bin: string, onLog: (line: string) => void): Promise<string | null> {
+const activeStops = new Set<() => void>();
+
+/** Stops all Xvfb displays started by this process and suppresses restart timers. */
+export function stopDisplays() {
+  for (const stop of [...activeStops]) stop();
+  activeStops.clear();
+}
+
+export function startDisplay(
+  bin: string,
+  onLog: (line: string) => void,
+  opts?: { timeoutMs?: number; restartDelayMs?: number; spawnFn?: typeof spawn },
+): Promise<string | null> {
   let display: string | null = null;
   let proc: ChildProcess | null = null;
+  let stopping = false;
+  let restartTimer: NodeJS.Timeout | null = null;
+  const stop = () => {
+    stopping = true;
+    activeStops.delete(stop);
+    if (restartTimer) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    try {
+      proc?.kill('SIGTERM');
+    } catch {}
+  };
+  activeStops.add(stop);
   const run = (): Promise<string | null> =>
     new Promise((resolve) => {
+      if (stopping) return resolve(null);
       const args = [...(display ? [display] : ['-displayfd', '3']), '-screen', '0', SCREEN, '-nolisten', 'tcp', '-noreset'];
-      proc = spawn(bin, args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
+      proc = (opts?.spawnFn ?? spawn)(bin, args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe'] });
       let done = false;
+      let startTimer: NodeJS.Timeout | null = null;
       const finish = (v: string | null) => {
         if (!done) {
           done = true;
+          if (startTimer) {
+            clearTimeout(startTimer);
+            startTimer = null;
+          }
           resolve(v);
         }
       };
@@ -55,15 +87,30 @@ export function startDisplay(bin: string, onLog: (line: string) => void): Promis
       });
       proc.on('exit', (code, signal) => {
         finish(null);
-        if (!display) return;
+        if (stopping || !display) return;
         onLog(`[xvfb] ${display} exited (${signal ?? code}); starting it again`);
-        setTimeout(() => void run(), 1_000).unref();
+        restartTimer = setTimeout(() => {
+          restartTimer = null;
+          if (!stopping) void run();
+        }, opts?.restartDelayMs ?? 1_000);
+        restartTimer.unref();
       });
-      setTimeout(() => finish(null), 10_000).unref();
+      startTimer = setTimeout(() => {
+        if (done) return;
+        finish(null);
+        try {
+          proc?.kill('SIGKILL');
+        } catch {}
+      }, opts?.timeoutMs ?? 10_000);
+      startTimer.unref();
     });
   return run().then((d) => {
+    if (!d) {
+      activeStops.delete(stop);
+      return null;
+    }
     display = d;
-    if (d) process.once('exit', () => proc?.kill('SIGTERM'));
+    process.once('exit', stop);
     return d;
   });
 }
