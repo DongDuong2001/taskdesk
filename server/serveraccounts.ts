@@ -13,6 +13,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { readJsonStrict, writeJsonAtomic } from './jsonfile.ts';
 
 export type ServerAccount = { label: string; id: string; email: string; org: string; plan: string; token: string };
 /** What survives a restart (no tokens): the active account, limits until their reset, rejected tokens. */
@@ -639,18 +640,11 @@ const dataDir = () => process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.tas
 const registryFile = () => path.join(dataDir(), 'accounts.json');
 
 export function loadRegistry(): Registry {
-  try {
-    return cleanRegistry(JSON.parse(fs.readFileSync(registryFile(), 'utf8')));
-  } catch {
-    return { accounts: [] };
-  }
+  return cleanRegistry(readJsonStrict<unknown>(registryFile(), { accounts: [] }));
 }
 
 export function saveRegistry(reg: Registry) {
-  const file = registryFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(reg, null, 2));
-  fs.renameSync(`${file}.tmp`, file);
+  writeJsonAtomic(registryFile(), reg, { indent: 2 });
 }
 
 // ---- A person's own account order: <DATA_DIR>/people/<id>/settings.json { accountOrder } ----
