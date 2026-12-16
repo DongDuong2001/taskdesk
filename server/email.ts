@@ -40,7 +40,7 @@ export const emailAvailable = () => process.env.TASKDESK_EMAIL !== 'off' && proc
 const plainOk = () => process.env.TASKDESK_EMAIL_PLAIN === '1';
 
 type State = 'off' | 'connecting' | 'connected' | 'error';
-type Conn = { state: State; error?: string; stop: boolean; client?: ImapFlow };
+type Conn = { state: State; error?: string; stop: boolean; client?: ImapFlow; wake?: () => void };
 const conns = new Map<string, Conn>();
 
 const ADDRESS = /^[^\s@<>"]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
@@ -294,7 +294,19 @@ function stop(person: string | null) {
   const c = conns.get(keyOf(person));
   if (!c) return;
   c.stop = true;
-  void c.client?.logout().catch(() => c.client?.close());
+  c.wake?.();
+  if (c.client) {
+    const client = c.client;
+    const t = setTimeout(() => {
+      try {
+        client.close();
+      } catch {}
+    }, 2_000).unref();
+    void client
+      .logout()
+      .catch(() => client.close())
+      .finally(() => clearTimeout(t));
+  }
 }
 
 async function waitUp(person: string | null) {
@@ -344,9 +356,20 @@ async function connect(person: string | null) {
           // A server without IDLE only tells about new mail at a command: then every 30 s.
           const every = client.capabilities.has('IDLE') ? 5 * 60_000 : 30_000;
           while (!conn.stop && client.usable) {
-            await new Promise((r) => setTimeout(r, Number(process.env.TASKDESK_EMAIL_POLL_MS) || every).unref());
+            await new Promise<void>((resolve) => {
+              const t = setTimeout(() => {
+                conn.wake = undefined;
+                resolve();
+              }, Number(process.env.TASKDESK_EMAIL_POLL_MS) || every).unref();
+              conn.wake = () => {
+                clearTimeout(t);
+                conn.wake = undefined;
+                resolve();
+              };
+            });
+            if (conn.stop) break;
             if (client.usable) await client.noop().catch(() => {});
-            if (client.usable) await pull();
+            if (client.usable && !conn.stop) await pull();
           }
         })().catch(reject);
       });
@@ -371,7 +394,7 @@ async function connect(person: string | null) {
   conn.state = 'off';
 }
 
-async function fetchNew(person: string | null, client: ImapFlow) {
+export async function fetchNew(person: string | null, client: Pick<ImapFlow, 'usable' | 'fetch' | 'fetchOne'>) {
   const cfg = files.read(person);
   if (!client.usable) return;
   const uids: number[] = [];
@@ -382,12 +405,14 @@ async function fetchNew(person: string | null, client: ImapFlow) {
     if ((m.size ?? 0) > MAX_MAIL) big.add(m.uid);
   }
   for (const uid of uids.sort((a, b) => a - b)) {
+    if (!client.usable) return;
     // Too big: skipped before it is downloaded.
     if (big.has(uid)) {
       files.write(person, { lastUid: uid });
       continue;
     }
     const msg = await client.fetchOne(String(uid), { source: true, size: true }, { uid: true });
+    if (!msg && !client.usable) return;
     files.write(person, { lastUid: uid });
     if (!msg || !msg.source || (msg.size ?? 0) > MAX_MAIL) continue;
     const mail = await simpleParser(msg.source);
