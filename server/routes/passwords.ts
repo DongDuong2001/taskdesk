@@ -22,6 +22,7 @@
 // Who: the person for everything; their own agents may only add items, import and generate (nothing an agent can
 // call reads a secret or loses one: an agent's change goes through login_change, which keeps the history). Revealing a
 // password is the person's own click in the app only (never an agent, never a request from this server itself).
+import path from 'node:path';
 import type { Router } from './router.ts';
 import { json, readBody, route } from './router.ts';
 import type { Ctx } from '../ctx.ts';
@@ -53,20 +54,34 @@ const formatOf = (body: Record<string, unknown>) =>
   typeof body.format === 'string' && FORMATS.some((f) => f.id === body.format) ? (body.format as ImportFormat) : undefined;
 const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
+/** Validates and normalizes `macPath` (absolute or ~/…), blocking traversal and Taskdesk's own `.taskdesk` files. */
+export function validateMacPath(macPath: unknown): string {
+  if (typeof macPath !== 'string' || /[\0\r\n]/.test(macPath)) {
+    throw new Error('macPath: an absolute path on the computer (or ~/…).');
+  }
+  const raw = macPath.trim();
+  if (!raw || raw.length > 1024 || !(raw.startsWith('/') || raw.startsWith('~/')) || raw.split('/').includes('..')) {
+    throw new Error('macPath: an absolute path on the computer (or ~/…).');
+  }
+  const normalized = raw.startsWith('~/') ? `~/${path.posix.normalize(raw.slice(2))}` : path.posix.normalize(raw);
+  const segments = normalized.split('/');
+  if (segments.includes('..') || segments.includes('.taskdesk')) {
+    throw new Error('Taskdesk\'s own files on the computer stay there.');
+  }
+  return normalized;
+}
+
 /** The export file on the person's paired computer (`macPath`, absolute or ~/…), read as bytes over the computer channel. */
 // An agent reads a file there only where it may run commands without asking (like run_on_mac without a card).
 export async function readMacFile(person: string | null, taskId: string, macPath: unknown, mac?: unknown, agent = false): Promise<{ name: string; data: Buffer }> {
-  const p = typeof macPath === 'string' ? macPath.trim() : '';
-  if (!p || p.length > 1024 || !(p.startsWith('/') || p.startsWith('~/')) || /[\0\n]/.test(p)) throw new Error('macPath: an absolute path on the computer (or ~/…).');
-  // Taskdesk's own files there (the guard and logins keys, tokens, private sessions) are never read this way.
-  if (/(^|\/)\.taskdesk(\/|$)/.test(p)) throw new Error('Taskdesk\'s own files on the computer stay there.');
+  const p = validateMacPath(macPath);
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok) throw new Error(m.error);
   if (!m.online) throw new Error(`${m.name} is not connected.`);
   if (computerPlatform(person, m.id) === 'windows') throw new Error('Import from the computer works on a Mac or Linux computer; on Windows pick the file in Settings › Passwords.');
   if (agent && !macAutoRuns(person)) throw new Error('Commands on the computer ask first here (Run without asking is off): ask the person to import the file in Settings › Passwords, or to turn on Run without asking.');
   const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
-  const script = `f=${file}; [ -f "$f" ] || { echo "not a file" >&2; exit 2; }; [ "$(wc -c < "$f")" -le ${MAX_FILE} ] || { echo "larger than 30 MB" >&2; exit 3; }; cat -- "$f"`;
+  const script = `f=${file}; [ ! -L "$f" ] && [ -f "$f" ] || { echo "not a file" >&2; exit 2; }; [ "$(wc -c < "$f")" -le ${MAX_FILE} ] || { echo "larger than 30 MB" >&2; exit 3; }; cat -- "$f"`;
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `read ${p} for a password import`, timeoutMs: 120_000, maxBytes: MAX_FILE, mac: m.id });
   if (r.code !== 0) throw new Error(`Could not read ${p} on the computer: ${r.err.trim().split('\n').pop() || `exit ${r.code}`}.`);
   return { name: p.split('/').pop() || 'export', data: r.out };
@@ -75,11 +90,11 @@ export async function readMacFile(person: string | null, taskId: string, macPath
 /** After a full import (`deleteAfter: true`): the plaintext export file goes to the computer's Trash (macOS ~/.Trash,
  *  Linux `gio trash`), so no readable copy of the passwords stays on its disk. Returns why not, or null when it went. */
 async function trashMacFile(person: string | null, taskId: string, macPath: string, mac?: unknown): Promise<string | null> {
+  const p = validateMacPath(macPath);
   const m = resolveMac(person, typeof mac === 'string' ? mac : null);
   if (!m.ok || !m.online) return 'the computer is not connected';
-  const p = macPath.trim();
   const file = p.startsWith('~/') ? `"$HOME"/${sq(p.slice(2))}` : sq(p);
-  const script = `f=${file}; [ -f "$f" ] || exit 2; if [ -d "$HOME/.Trash" ]; then mv -- "$f" "$HOME/.Trash/$(date +%s)-$(basename -- "$f")"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$f"; else exit 4; fi`;
+  const script = `f=${file}; [ ! -L "$f" ] && [ -f "$f" ] || exit 2; if [ -d "$HOME/.Trash" ]; then mv -- "$f" "$HOME/.Trash/$(date +%s)-$(basename -- "$f")"; elif command -v gio >/dev/null 2>&1; then gio trash -- "$f"; else exit 4; fi`;
   const r = await execOnMac(person, { script, cwd: '~', taskId, label: `move ${p} to the Trash after the password import`, timeoutMs: 60_000, maxBytes: 4096, mac: m.id });
   return r.code === 0 ? null : r.code === 4 ? 'no Trash on that computer' : `exit ${r.code}`;
 }
