@@ -70,40 +70,53 @@ export function nextCron(expr: string, from: number, tz?: string | null): number
   const zone = zoneOrNull(tz) ?? undefined;
   // Walk the wall clock (a UTC date whose fields are the zone's), then turn the match into an instant.
   const wall = wallOf(from, zone);
+  const matchAt = (d: Date, requireAfterWall: boolean): number | null => {
+    let skipped = Infinity;
+    for (let i = 0; i < 200_000; i++) {
+      if (!mon.has(d.getUTCMonth() + 1)) {
+        d.setUTCMonth(d.getUTCMonth() + 1, 1);
+        d.setUTCHours(0, 0, 0, 0);
+        continue;
+      }
+      const dayOk = domAny || dowAny ? dom.has(d.getUTCDate()) && dow.has(d.getUTCDay()) : dom.has(d.getUTCDate()) || dow.has(d.getUTCDay());
+      if (!dayOk) {
+        d.setUTCDate(d.getUTCDate() + 1);
+        d.setUTCHours(0, 0, 0, 0);
+        continue;
+      }
+      if (!hour.has(d.getUTCHours())) {
+        d.setUTCHours(d.getUTCHours() + 1, 0, 0, 0);
+        continue;
+      }
+      if (!min.has(d.getUTCMinutes())) {
+        d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0);
+        continue;
+      }
+      const at = instantOf(d.getTime(), from, zone);
+      if (at !== null && (!requireAfterWall || d.getTime() > wall)) return Math.min(at, skipped);
+      skipped = Math.min(skipped, at ?? Infinity);
+      d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0);
+    }
+    return Number.isFinite(skipped) ? skipped : null;
+  };
   // Right after the clock jumped forward, the times it skipped still run (2:30 at 3:30, #2468). `jump`: how far it
   // went forward in the last day. For that long the walk starts on the clock from before the jump; a skipped time's
   // run waits in `skipped`, and the earlier of it and the first match after `wall` is next.
   const jump = wall - wallOf(from - DAY, zone) - DAY;
   const d = new Date(jump > 0 ? wallOf(from - jump, zone) + jump : wall);
-  let skipped = Infinity;
   d.setUTCSeconds(0, 0);
   d.setUTCMinutes(d.getUTCMinutes() + 1);
-  for (let i = 0; i < 200_000; i++) {
-    if (!mon.has(d.getUTCMonth() + 1)) {
-      d.setUTCMonth(d.getUTCMonth() + 1, 1);
-      d.setUTCHours(0, 0, 0, 0);
-      continue;
-    }
-    const dayOk = domAny || dowAny ? dom.has(d.getUTCDate()) && dow.has(d.getUTCDay()) : dom.has(d.getUTCDate()) || dow.has(d.getUTCDay());
-    if (!dayOk) {
-      d.setUTCDate(d.getUTCDate() + 1);
-      d.setUTCHours(0, 0, 0, 0);
-      continue;
-    }
-    if (!hour.has(d.getUTCHours())) {
-      d.setUTCHours(d.getUTCHours() + 1, 0, 0, 0);
-      continue;
-    }
-    if (!min.has(d.getUTCMinutes())) {
-      d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0);
-      continue;
-    }
-    const at = instantOf(d.getTime(), from, zone);
-    if (at !== null && d.getTime() > wall) return Math.min(at, skipped);
-    skipped = Math.min(skipped, at ?? Infinity);
-    d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0);
+  let best = matchAt(d, true);
+  // Before a DST fall-back, wildcard/step-hour crons (e.g. * * * * *, 0 * * * *) should not skip the repeated hour,
+  // while fixed-hour crons (e.g. 30 1 * * *) still run once per day.
+  const shift = offsetAt(from, zone) - offsetAt(from + 3 * 3_600_000, zone);
+  if (shift > 0 && (f[1].includes('*') || f[1].includes('/'))) {
+    const back = new Date(wall - shift);
+    back.setUTCSeconds(0, 0);
+    const repeat = matchAt(back, false);
+    if (repeat !== null && (best === null || repeat < best)) best = repeat;
   }
-  return null;
+  return best;
 }
 
 /** The person's current time zone (Settings `timeZone`, reported by their app), else null. `owner`: a task's owner. */
