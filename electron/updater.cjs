@@ -807,7 +807,7 @@ function pickLinuxRelease(releases, current, asset, repo = REPO) {
     if (!newer(version, current)) continue;
     if (best && !newer(version, best.version)) continue;
     const dl = `https://github.com/${repo}/releases/download/${r.tag_name}`;
-    const digest = /^sha256:([0-9a-f]{64})$/.exec(String(file.digest || ''))?.[1] || null;
+    const digest = /^sha256:([0-9a-f]{64})$/i.exec(String(file.digest || ''))?.[1]?.toLowerCase() || null;
     best = { version, shown: shownOf(r, version), tag: r.tag_name, url: file.browser_download_url || `${dl}/${asset}`, sums: sums.browser_download_url || `${dl}/SHA256SUMS`, digest, page: r.html_url || `https://github.com/${repo}/releases/tag/${r.tag_name}` };
   }
   return best;
@@ -830,8 +830,9 @@ const partFile = (appImage) => path.join(path.dirname(appImage), `.${path.basena
  * AppImage. Throws with a reason in words; on any failure the running AppImage stays as it was.
  */
 async function swapAppImage({ fetch, url, want, digest, appImage, fsx = fs, onProgress = () => {} }) {
-  if (!want) throw new Error('the release has no SHA-256 for this file');
-  if (digest && digest !== want) throw new Error('SHA256SUMS and GitHub disagree on the file');
+  if (!want || !/^[0-9a-f]{64}$/i.test(want)) throw new Error('the release has no SHA-256 for this file');
+  const wantHex = want.toLowerCase();
+  if (digest && digest.toLowerCase() !== wantHex) throw new Error('SHA256SUMS and GitHub disagree on the file');
   const part = partFile(appImage);
   try {
     fsx.accessSync(path.dirname(appImage), fs.constants.W_OK);
@@ -844,7 +845,10 @@ async function swapAppImage({ fetch, url, want, digest, appImage, fsx = fs, onPr
   const total = Number(res.headers?.get?.('content-length')) || 0;
   let received = 0;
   let told = 0;
-  const out = fsx.createWriteStream(part, { mode: 0o755 });
+  try {
+    fsx.rmSync(part, { force: true });
+  } catch {}
+  const out = fsx.createWriteStream(part, { mode: 0o755, flags: 'wx' });
   try {
     const { Readable } = require('node:stream');
     const { pipeline } = require('node:stream/promises');
@@ -865,7 +869,9 @@ async function swapAppImage({ fetch, url, want, digest, appImage, fsx = fs, onPr
       out,
     );
     const got = hash.digest('hex');
-    if (got !== want) throw new Error(`SHA-256 does not match (got ${got.slice(0, 12)}…, want ${want.slice(0, 12)}…)`);
+    if (!crypto.timingSafeEqual(Buffer.from(got, 'hex'), Buffer.from(wantHex, 'hex'))) {
+      throw new Error(`SHA-256 does not match (got ${got.slice(0, 12)}…, want ${wantHex.slice(0, 12)}…)`);
+    }
     fsx.chmodSync(part, 0o755);
     fsx.renameSync(part, appImage);
   } catch (err) {
