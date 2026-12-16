@@ -26,6 +26,33 @@ test('sessions and terminals never get the service sockets', () => {
   }
 });
 
+test('service secrets from /etc/taskdesk/env never leak into cleanEnv', () => {
+  const saved = { ...process.env };
+  try {
+    const secrets = [
+      'TASKDESK_APNS_KEY',
+      'TASKDESK_FCM_KEY',
+      'TASKDESK_VAPID_PRIVATE_KEY',
+      'TASKDESK_BROWSER_PROXY',
+      'TASKDESK_BROWSER_PROXY_ROUTES',
+      'TASKDESK_BROWSER_EXITS',
+      'LINEAR_API_KEY',
+      'ANTHROPIC_API_KEY',
+      'OPENAI_API_KEY',
+      'CODEX_API_KEY',
+      'OPENROUTER_API_KEY',
+      'GH_TOKEN',
+      'TASKDESK_CUSTOM_TOKEN',
+    ];
+    for (const k of secrets) process.env[k] = 'sensitive-value';
+    const env = cleanEnv();
+    for (const k of secrets) assert.equal(env[k], undefined, `${k} must be dropped`);
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+    Object.assign(process.env, saved);
+  }
+});
+
 test("a Mac without Apple's Command Line Tools: the git wrappers' folder stays before /usr/bin for sessions and terminals", { skip: isServer() && 'a Mac only path (a server puts /usr/bin first)' }, () => {
   const saved = process.env.PATH;
   try {
