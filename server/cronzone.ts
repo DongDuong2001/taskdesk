@@ -109,7 +109,7 @@ export function nextCron(expr: string, from: number, tz?: string | null): number
   let best = matchAt(d, true);
   // Before a DST fall-back, wildcard/step-hour crons (e.g. * * * * *, 0 * * * *) should not skip the repeated hour,
   // while fixed-hour crons (e.g. 30 1 * * *) still run once per day.
-  const shift = offsetAt(from, zone) - offsetAt(from + 3 * 3_600_000, zone);
+  const shift = wall + 3 * 3_600_000 - wallOf(from + 3 * 3_600_000, zone);
   if (shift > 0 && (f[1].includes('*') || f[1].includes('/'))) {
     const back = new Date(wall - shift);
     back.setUTCSeconds(0, 0);
