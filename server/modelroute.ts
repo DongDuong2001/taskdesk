@@ -43,16 +43,32 @@ export function routePrompt(t: { prompt: string; cwd: string; title?: string }):
   return `Working folder: ${t.cwd}\n\nTask:\n${text}\n\nWhich model? JSON only.`;
 }
 
+function parseModelJson(text: string): { model?: unknown; reason?: unknown } | null {
+  try {
+    const direct = JSON.parse(text.trim()) as unknown;
+    if (direct && typeof direct === 'object' && !Array.isArray(direct)) return direct as { model?: unknown; reason?: unknown };
+  } catch {}
+  // Scan from the last '{' backwards so prose containing '{...}' before the final JSON object does not break parsing.
+  for (let i = text.lastIndexOf('{'); i >= 0; i = text.lastIndexOf('{', i - 1)) {
+    const end = text.indexOf('}', i);
+    if (end < 0) continue;
+    for (let j = text.lastIndexOf('}'); j >= end; j = text.lastIndexOf('}', j - 1)) {
+      try {
+        const parsed = JSON.parse(text.slice(i, j + 1)) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as { model?: unknown; reason?: unknown };
+      } catch {}
+    }
+  }
+  return null;
+}
+
 /** The small model's answer as a pick. Anything unclear is Opus (fail safe). */
 export function parsePick(text: string): { model: 'opus' | 'sonnet'; reason: string } {
-  const m = text.match(/\{[\s\S]*\}/);
-  try {
-    const o = JSON.parse(m ? m[0] : text) as { model?: unknown; reason?: unknown };
+  const o = parseModelJson(text);
+  if (o) {
     const reason = typeof o.reason === 'string' ? o.reason.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
     if (o.model === 'fast' || o.model === 'sonnet') return { model: 'sonnet', reason: reason || 'A simpler task.' };
     if (o.model === 'strong' || o.model === 'opus') return { model: 'opus', reason: reason || 'A harder task.' };
-  } catch {
-    // below
   }
   return { model: 'opus', reason: 'The router gave no clear answer, so the task runs on the strong model.' };
 }
@@ -86,13 +102,10 @@ export function earlyPrompt(t: { prompt: string; cwd: string }, transcript: stri
 
 /** The early check's answer: Opus only when it says so clearly; anything else keeps Sonnet. */
 export function parseEarly(text: string): { up: boolean; reason: string } {
-  const m = text.match(/\{[\s\S]*\}/);
-  try {
-    const o = JSON.parse(m ? m[0] : text) as { model?: unknown; reason?: unknown };
+  const o = parseModelJson(text);
+  if (o) {
     const reason = typeof o.reason === 'string' ? o.reason.trim().replace(/\s+/g, ' ').slice(0, 160) : '';
     if (o.model === 'strong' || o.model === 'opus') return { up: true, reason: reason || 'the task is bigger than it looked' };
-  } catch {
-    // below
   }
   return { up: false, reason: '' };
 }
