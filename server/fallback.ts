@@ -193,6 +193,8 @@ export async function firstLive(ids: string[], check: (id: string) => Promise<bo
 
 /** "Resets in 4h55m16s" (Antigravity), "try again in 2 hours 15 minutes" (Codex / APIs) or "try again in 820ms" /
  *  "1.5s" (OpenAI-compatible APIs) → ms from now. `ms` is read before `m`: "820ms" is not 820 minutes. */
+/** No reset is trusted past a week: a huge parsed duration must not overflow a 32-bit timer. */
+const MAX_RESET_MS = 7 * 86_400_000;
 export function resetsIn(text: string): number | null {
   // Allow a following digit (4h55m), but don't read the first letter of an unknown unit as a duration.
   const m = text.match(/(?:resets?|try again|retry|available(?: again)?)\s+in\s+((?:\d+(?:\.\d+)?\s*(?:days?|hours?|hrs?|milliseconds?|ms|minutes?|mins?|seconds?|secs?|[dhms])(?![a-z])\s*)+)/i);
