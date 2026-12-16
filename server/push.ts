@@ -21,6 +21,7 @@ import http2 from 'node:http2';
 import path from 'node:path';
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
 import { DATA_DIR, getEvents, getTask, listTasks, isTakeover, onChange, type Task } from './store.ts';
+import { readJsonStrict, writeJsonAtomic } from './jsonfile.ts';
 import { chatLive } from './channels.ts';
 import { FCM_TOKEN_RE, fcmConfig, fcmData, fcmSend, type FcmConfig } from './fcm.ts';
 import { notifyBrowsers, type WebSub } from './webpush.ts';
@@ -57,12 +58,8 @@ const HASH_RE = /^[0-9a-f]{64}$/;
 // ---------- devices ----------
 
 function loadDevices(): Device[] {
-  try {
-    const list = JSON.parse(fs.readFileSync(DEVICES_FILE, 'utf8')) as Device[];
-    return Array.isArray(list) ? list.filter(validToken) : [];
-  } catch {
-    return [];
-  }
+  const list = readJsonStrict<Device[]>(DEVICES_FILE, [], Array.isArray);
+  return list.filter(validToken);
 }
 
 /** The devices pushes go to: not the muted ones. */
@@ -108,7 +105,7 @@ export function forgetPhoneSeen(person: string | null) {
 export const phoneSeen = (person: string | null, now = Date.now()) => now - (loadSeen()[seenKey(person)] ?? 0) < SEEN_FRESH;
 
 function saveDevices(list: Device[]) {
-  fs.writeFileSync(DEVICES_FILE, JSON.stringify(list, null, 2), { mode: 0o600 });
+  writeJsonAtomic(DEVICES_FILE, list, { indent: 2, mode: 0o600 });
 }
 
 /** A phone tells us its device token (on every start: tokens can change) and whether its notifications are on (its
