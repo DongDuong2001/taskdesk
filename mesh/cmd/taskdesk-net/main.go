@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"strings"
@@ -41,6 +42,29 @@ import (
 	"github.com/taskdeskdev/taskdesk/mesh/meshclient"
 	"tailscale.com/feature/buildfeatures"
 )
+
+func isLoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func readAuthKey(r *bufio.Reader) (string, error) {
+	line, err := r.ReadSlice('\n')
+	if err == bufio.ErrBufferFull {
+		return "", fmt.Errorf("join key exceeds 4096 bytes")
+	}
+	if err != nil && err != io.EOF {
+		return "", err
+	}
+	return strings.TrimSpace(string(line)), nil
+}
 
 // listensOutside reports what of the node would listen beyond loopback in this build (empty with ./build-tags).
 func listensOutside() []string {
@@ -95,14 +119,23 @@ func main() {
 		return
 	}
 
-	in := bufio.NewReader(os.Stdin)
+	if !isLoopbackListen(*listen) {
+		fmt.Fprintf(os.Stderr, "taskdesk-net: --listen must be a loopback address (got %q)\n", *listen)
+		os.Exit(2)
+	}
+	if *sshListen != "" && !isLoopbackListen(*sshListen) {
+		fmt.Fprintf(os.Stderr, "taskdesk-net: --ssh-listen must be a loopback address (got %q)\n", *sshListen)
+		os.Exit(2)
+	}
+
+	in := bufio.NewReaderSize(os.Stdin, 4096)
 	key := ""
 	if *keyStdin {
-		line, err := in.ReadString('\n')
-		if err != nil && err != io.EOF {
+		var err error
+		key, err = readAuthKey(in)
+		if err != nil {
 			log.Fatalf("reading the join key: %v", err)
 		}
-		key = strings.TrimSpace(line)
 	}
 	logf := func(string, ...any) {}
 	if *verbose {
@@ -149,7 +182,7 @@ func runNC(args []string) {
 	}
 	t := *target
 	if t == "" && fs.NArg() == 2 {
-		t = fs.Arg(0) + ":" + fs.Arg(1)
+		t = net.JoinHostPort(fs.Arg(0), fs.Arg(1))
 	}
 	logf := func(string, ...any) {}
 	if *verbose {
