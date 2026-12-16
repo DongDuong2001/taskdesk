@@ -90,12 +90,13 @@ class Display {
 }
 
 /** One profile's Chrome over the pipe, and the service connection that uses it now. */
-class Browser {
+export class Browser {
   proc: ChildProcess | null = null;
   display: string | null = null;
   startedAt = 0;
   lastExit: Exit | null = null;
   args: string[] = [];
+  private ensuring: Promise<{ adopted: boolean }> | null = null;
   private client: net.Socket | null = null;
   private gen = 0;
   private buf = '';
@@ -118,6 +119,19 @@ class Browser {
 
   async ensure(req: Ensure): Promise<{ adopted: boolean }> {
     if (this.alive()) return { adopted: true };
+    if (this.ensuring) {
+      await this.ensuring;
+      return { adopted: true };
+    }
+    const p = this.ensureOnce(req).finally(() => {
+      if (this.ensuring === p) this.ensuring = null;
+    });
+    this.ensuring = p;
+    return p;
+  }
+
+  private async ensureOnce(req: Ensure): Promise<{ adopted: boolean }> {
+    if (this.alive()) return { adopted: true };
     if (req.xvfb) {
       this.screen ??= new Display(req.xvfb);
       this.display = await this.screen.get();
@@ -128,9 +142,6 @@ class Browser {
     const env: NodeJS.ProcessEnv = { ...(req.env ?? {}) };
     if (this.display) env.DISPLAY = this.display;
     const proc = spawn(req.bin, req.args, { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], env });
-    this.proc = proc;
-    this.args = req.args;
-    this.startedAt = Date.now();
     this.stderr = [];
     this.buf = '';
     this.ids.clear();
@@ -148,10 +159,19 @@ class Browser {
     const inp = proc.stdio[4] as NodeJS.ReadableStream;
     inp.on('error', () => {});
     inp.on('data', (d: Buffer) => this.fromChrome(d));
-    await new Promise<void>((resolve, reject) => {
-      proc.once('spawn', () => resolve());
-      proc.once('error', (e) => reject(e));
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        proc.once('spawn', () => resolve());
+        proc.once('error', (e) => reject(e));
+      });
+    } catch (e) {
+      this.proc = null;
+      throw e;
+    }
+    proc.on('error', () => {});
+    this.proc = proc;
+    this.args = req.args;
+    this.startedAt = Date.now();
     proc.on('exit', (code, signal) => {
       if (this.proc !== proc) return;
       this.lastExit = { code, signal, at: Date.now(), stderr: [...this.stderr] };
@@ -274,6 +294,7 @@ class Browser {
   }
 
   async stop() {
+    if (this.ensuring) await this.ensuring.catch(() => {});
     this.detach();
     const proc = this.proc;
     if (!proc || !this.alive()) return;
