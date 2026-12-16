@@ -30,7 +30,7 @@ import { blankTab, tabForUrl } from '../web/tabpick.ts';
 import { keepTabs, maxTabs, openerTask, TabActivity, TAB_SWEEP_MS, type TabTaskKind, taskKindOf, watchTabs } from './browsertabs.ts';
 import { getTask, onChange, openSignInCards } from './store.ts';
 import { openApprovalTaskIds } from './taskapprovals.ts';
-import { startDisplay, xvfbBin } from './xdisplay.ts';
+import { startDisplay, stopDisplays, xvfbBin } from './xdisplay.ts';
 import { hostSocket } from './browserhost.ts';
 import { RealInput } from './realinput.ts';
 import { applyWebRtcPolicy, browserExits, browserNetworkArgs, browserTimeZone, carefulSites, loadSiteRoutes, proxyConfig, saveSiteRoute, setLocalProxyPort, siteOfUrl } from './browsernet.ts';
@@ -2775,6 +2775,7 @@ let shuttingDown = false;
 
 export async function stopBrowsers() {
   shuttingDown = true;
+  stopDisplays();
   await Promise.all([...profiles.values()].map((p) => p.browser.stop()));
 }
 
