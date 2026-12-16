@@ -13,6 +13,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import type { Ctx } from './ctx.ts';
+import { isServer } from './mode.ts';
 import { getPerson, isMultiplayer, type Person } from './people.ts';
 
 export type Action =
@@ -137,10 +138,10 @@ export function mcpTokenOk(taskId: string, given: unknown): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** Multiplayer needs the token on /mcp; single-user keeps the loopback trust of before (a token, when sent, must fit). */
+/** Server mode (single-user or multiplayer) needs the token on /mcp; Mac mode keeps the loopback trust of before. */
 export function mcpAllowed(taskId: string, given: unknown): boolean {
   if (given !== undefined) return mcpTokenOk(taskId, given);
-  return !isMultiplayer();
+  return !isMultiplayer() && !isServer();
 }
 
 // --- terminals ----------------------------------------------------------------------------------------------------
