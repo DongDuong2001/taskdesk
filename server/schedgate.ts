@@ -38,14 +38,35 @@ export function gateFailure(r: GateResult): 'gate-timeout' | 'gate-error' | null
 
 /** Runs the gate as the task's user: in multiplayer through the run-as wrapper, else as this service's user. */
 /** `TASKDESK_TASK` and `TASKDESK_JOB` (stable when the job moves to a Bot) are in the gate's environment. */
-export function runGate(cmd: string, cwd: string, owner: RunAsPerson | null, taskId: string, timeout = GATE_TIMEOUT, jobId = ''): Promise<GateResult> {
+export function runGate(
+  cmd: string,
+  cwd: string,
+  owner: RunAsPerson | null,
+  taskId: string,
+  timeout = GATE_TIMEOUT,
+  jobId = '',
+  opts?: { spawnFn?: typeof spawn; graceMs?: number },
+): Promise<GateResult> {
   const dir = fs.existsSync(cwd) ? cwd : os.homedir();
+  const spawnImpl = opts?.spawnFn ?? spawn;
   return new Promise((resolve) => {
-    let child;
+    let child: ReturnType<typeof spawn>;
     try {
       child = owner
         ? runAs(owner, 'pty', ['-c', cmd], { cwd: dir, env: { TASKDESK_TASK: taskId, TASKDESK_JOB: jobId } })
-        : spawn('/bin/bash', ['-c', cmd], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: os.homedir(), USER: os.userInfo().username, LANG: process.env.LANG ?? 'C.UTF-8', TASKDESK_TASK: taskId, TASKDESK_JOB: jobId } });
+        : spawnImpl('/bin/bash', ['-c', cmd], {
+            cwd: dir,
+            detached: process.platform !== 'win32',
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: {
+              PATH: process.env.PATH ?? '/usr/bin:/bin',
+              HOME: os.homedir(),
+              USER: os.userInfo().username,
+              LANG: process.env.LANG ?? 'C.UTF-8',
+              TASKDESK_TASK: taskId,
+              TASKDESK_JOB: jobId,
+            },
+          });
     } catch (e) {
       resolve({ code: null, out: '', err: e instanceof Error ? e.message : String(e), timedOut: false });
       return;
@@ -54,17 +75,36 @@ export function runGate(cmd: string, cwd: string, owner: RunAsPerson | null, tas
     let out = '';
     let err = '';
     let timedOut = false;
+    let settled = false;
+    let graceTimer: NodeJS.Timeout | null = null;
+    const finish = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (graceTimer) clearTimeout(graceTimer);
+      resolve({ code, out, err, timedOut });
+    };
     child.stdout?.on('data', (d: Buffer) => (out = (out + d.toString()).slice(-64_000)));
     child.stderr?.on('data', (d: Buffer) => (err = (err + d.toString()).slice(-8_000)));
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill('SIGKILL');
+      try {
+        if (!owner && child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+      }
+      graceTimer = setTimeout(() => finish(null), opts?.graceMs ?? 2_000);
+      graceTimer.unref();
     }, timeout);
-    child.on('error', (e: Error) => (err += e.message));
-    child.on('close', (code: number | null) => {
-      clearTimeout(timer);
-      resolve({ code, out, err, timedOut });
+    timer.unref();
+    child.on('error', (e: Error) => {
+      err += e.message;
+      if (!child.pid) setImmediate(() => finish(null));
     });
+    child.on('close', (code: number | null) => finish(code));
   });
 }
 
