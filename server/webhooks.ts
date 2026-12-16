@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from './store.ts';
+import { readJsonStrict } from './jsonfile.ts';
 
 export const WEBHOOK_PREFIX = '/webhook/';
 export const WEBHOOK_BODY_LIMIT = 64 * 1024;
@@ -68,28 +69,22 @@ function toPublic(r: WebhookRecord): PublicWebhook {
 }
 
 function loadRecords(): WebhookRecord[] {
-  try {
-    const raw = fs.readFileSync(storePath(), 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (r): r is WebhookRecord =>
-          !!r &&
-          typeof r === 'object' &&
-          typeof r.id === 'string' &&
-          (r.person === null || typeof r.person === 'string') &&
-          typeof r.name === 'string' &&
-          typeof r.prefix === 'string' &&
-          typeof r.tokenHash === 'string' &&
-          /^[0-9a-f]{64}$/.test(r.tokenHash) &&
-          typeof r.createdAt === 'number' &&
-          typeof r.useCount === 'number',
-      )
-      .map((r) => ({ ...r, allowReply: r.allowReply === true }));
-  } catch {
-    return [];
-  }
+  const parsed = readJsonStrict<unknown[]>(storePath(), [], Array.isArray);
+  return parsed
+    .filter(
+      (r): r is WebhookRecord =>
+        !!r &&
+        typeof r === 'object' &&
+        typeof (r as WebhookRecord).id === 'string' &&
+        ((r as WebhookRecord).person === null || typeof (r as WebhookRecord).person === 'string') &&
+        typeof (r as WebhookRecord).name === 'string' &&
+        typeof (r as WebhookRecord).prefix === 'string' &&
+        typeof (r as WebhookRecord).tokenHash === 'string' &&
+        /^[0-9a-f]{64}$/.test((r as WebhookRecord).tokenHash) &&
+        typeof (r as WebhookRecord).createdAt === 'number' &&
+        typeof (r as WebhookRecord).useCount === 'number',
+    )
+    .map((r) => ({ ...r, allowReply: r.allowReply === true }));
 }
 
 function saveRecords(records: WebhookRecord[]): void {
