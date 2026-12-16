@@ -3,7 +3,17 @@
 // on a server that address does not load in the person's browser. The person pastes the address the browser ended
 // on, and Taskdesk opens it here, where the waiting program gets it. Only http://localhost / 127.0.0.1 / [::1]
 // with a port the program opened, never Taskdesk's own ports; GET only, no redirects followed.
-const OWN_PORTS = () => new Set([Number(process.env.TASKDESK_PORT ?? 5270), Number(process.env.TASKDESK_MOBILE_PORT ?? 5272)]);
+const OWN_PORTS = () => {
+  const ports = new Set([
+    Number(process.env.TASKDESK_PORT ?? 5270),
+    Number(process.env.TASKDESK_MOBILE_PORT ?? 5272),
+  ]);
+  for (const k of ['TASKDESK_BRIDGE_PORT', 'TASKDESK_BROWSER_PORT']) {
+    const p = Number(process.env[k]);
+    if (Number.isInteger(p) && p > 0) ports.add(p);
+  }
+  return ports;
+};
 
 /** The callback URL to open here, or an error for the person. */
 export function callbackUrl(input: string): { url: URL } | { error: string } {
@@ -16,7 +26,7 @@ export function callbackUrl(input: string): { url: URL } | { error: string } {
   if (u.protocol !== 'http:') return { error: 'Only http://localhost addresses: the page the browser could not open after the sign-in.' };
   if (!['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return { error: 'Only localhost addresses: the page the browser could not open after the sign-in.' };
   const port = Number(u.port);
-  if (!port || port < 1024 || OWN_PORTS().has(port)) return { error: 'That port is not a sign-in waiting here.' };
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || OWN_PORTS().has(port)) return { error: 'That port is not a sign-in waiting here.' };
   if (u.username || u.password) return { error: 'The address must not contain a user or password.' };
   return { url: u };
 }
@@ -124,14 +134,16 @@ const stateOf = (url: string): string | null => {
 export function rememberSignin(authorizeUrl: string, person: string, connector: string, now = Date.now()): void {
   for (const [k, v] of startedSignins) if (v.until <= now) startedSignins.delete(k);
   const state = stateOf(authorizeUrl);
-  if (state) startedSignins.set(state, { person, connector, until: now + SIGNIN_MS });
+  if (state) startedSignins.set(`${person}\0${connector}\0${state}`, { person, connector, until: now + SIGNIN_MS });
 }
 
 /** Is this callback address the answer to a sign-in started for that person and connector? Single use. */
 export function takeSignin(callbackUrl: string, person: string, connector: string, now = Date.now()): boolean {
   const state = stateOf(callbackUrl);
-  const s = state ? startedSignins.get(state) : undefined;
-  if (!state || !s) return false;
-  startedSignins.delete(state);
+  if (!state) return false;
+  const key = `${person}\0${connector}\0${state}`;
+  const s = startedSignins.get(key);
+  if (!s) return false;
+  startedSignins.delete(key);
   return s.until > now && s.person === person && s.connector === connector;
 }
