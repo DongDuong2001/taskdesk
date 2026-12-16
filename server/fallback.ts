@@ -106,6 +106,8 @@ export async function firstLive(ids: string[], check: (id: string) => Promise<bo
   return null;
 }
 
+const MAX_RESET_MS = 7 * 86_400_000;
+
 /** "Resets in 4h55m16s" (Antigravity) or "try again in 2 hours 15 minutes" (Codex / APIs) → ms from now. */
 export function resetsIn(text: string): number | null {
   const m = text.match(/(?:resets?|try again|retry|available(?: again)?)\s+in\s+((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|seconds?|secs?|[dhms])\s*)+)/i);
@@ -115,7 +117,8 @@ export function resetsIn(text: string): number | null {
     const unit = u[0].toLowerCase() as 'd' | 'h' | 'm' | 's';
     ms += Number(n) * { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 }[unit];
   }
-  return ms || null;
+  if (!ms || !Number.isFinite(ms)) return null;
+  return Math.min(ms, MAX_RESET_MS);
 }
 
 /**
@@ -144,8 +147,14 @@ export class LimitBook {
     this.map.delete(this.key(person, provider));
   }
   until(person: string | null, provider: string, now = Date.now()): number | null {
-    const u = this.map.get(this.key(person, provider));
-    return u !== undefined && u > now ? u : null;
+    const k = this.key(person, provider);
+    const u = this.map.get(k);
+    if (u === undefined) return null;
+    if (u <= now) {
+      this.map.delete(k);
+      return null;
+    }
+    return u;
   }
   limited(person: string | null, provider: string, now = Date.now()): boolean {
     return this.until(person, provider, now) !== null;
