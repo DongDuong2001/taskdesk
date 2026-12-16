@@ -164,9 +164,11 @@ function load(): DevEntry[] {
   }
 }
 function save(list: DevEntry[]) {
-  fs.mkdirSync(path.dirname(FILE()), { recursive: true });
-  fs.writeFileSync(FILE() + '.tmp', JSON.stringify(list, null, 2));
-  fs.renameSync(FILE() + '.tmp', FILE());
+  const file = FILE();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(list, null, 2));
+  fs.renameSync(tmp, file);
 }
 const put = (e: DevEntry) => save([...load().filter((x) => x.unit !== e.unit), e]);
 const drop = (unit: string) => save(load().filter((x) => x.unit !== unit));
@@ -287,23 +289,27 @@ const pidAlive = (pid?: number) => {
   }
 };
 
+export function killGroupOrPid(pid: number, sig: NodeJS.Signals) {
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch {}
+  }
+  try {
+    process.kill(pid, sig);
+  } catch {}
+}
+
 async function running(e: DevEntry): Promise<boolean> {
   return e.pid ? pidAlive(e.pid) : unitActive(e.unit);
 }
 
 async function stopEntry(e: DevEntry) {
   if (e.pid) {
-    try {
-      process.kill(-e.pid, 'SIGTERM');
-    } catch {
-      // gone already
-    }
+    killGroupOrPid(e.pid, 'SIGTERM');
     for (let i = 0; i < 50 && pidAlive(e.pid); i++) await new Promise((r) => setTimeout(r, 100));
-    try {
-      if (pidAlive(e.pid)) process.kill(-e.pid, 'SIGKILL');
-    } catch {
-      // gone
-    }
+    if (pidAlive(e.pid)) killGroupOrPid(e.pid, 'SIGKILL');
   } else {
     await stopRunAs(e.unit).catch((err) => console.log(`[devservers] stop ${e.unit}: ${(err as Error).message}`));
   }
@@ -363,6 +369,7 @@ export async function listDevServers(task: Task): Promise<{ root: string | null;
 }
 
 const unitLocks = new Map<string, Promise<unknown>>();
+const reservedPorts = new Set<number>();
 function withUnitLock<T>(unit: string, fn: () => Promise<T>): Promise<T> {
   const prev = unitLocks.get(unit) ?? Promise.resolve();
   const next = prev.then(fn, fn);
@@ -390,12 +397,15 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
     for (const o of others) if (await running(o)) activeCount++;
     if (activeCount >= MAX_TASK_SERVERS) throw new DevError(429, `This chat already has ${MAX_TASK_SERVERS} running dev servers. Stop one first.`);
     let port = c.port;
-    if (port && (await portAnswers(port))) {
+    if (port && (reservedPorts.has(port) || (await portAnswers(port)))) {
       if (!c.autoPort) return { ok: false, name, url: null, port, error: `Port ${port} is already in use by another process. Stop it, or set "autoPort": true.` };
-      const p = await freePort(port + 1);
+      let p = await freePort(port + 1);
+      while (p && reservedPorts.has(p)) p = await freePort(p + 1);
       if (!p) return { ok: false, name, url: null, port, error: `No free port after ${port}.` };
       port = p;
     }
+    if (port) reservedPorts.add(port);
+    try {
     const host = await serverHost();
     let shared: string | null = null;
     try {
@@ -430,7 +440,7 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
       delete env.TASKDESK_TASK; // not ended with the task's session (cleanup.ts); Taskdesk stops it with the task
       let child: ReturnType<typeof spawn>;
       try {
-        child = spawn('/bin/bash', ['-lc', script], { cwd: launch.root, env, detached: true, stdio: ['ignore', fd, fd] });
+        child = spawn('/bin/bash', ['-lc', script], { cwd: launch.root, env, detached: process.platform !== 'win32', stdio: ['ignore', fd, fd] });
       } finally {
         fs.closeSync(fd);
       }
@@ -438,7 +448,7 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
         child.once('spawn', () => resolve(null));
         child.once('error', resolve);
       });
-      if (spawnError) return { ok: false, name, url, port: port ?? null, error: 'The server could not be started.', log: spawnError.message };
+      if (spawnError || !child.pid) return { ok: false, name, url, port: port ?? null, error: 'The server could not be started.', log: spawnError?.message ?? 'missing pid' };
       child.unref();
       entry.pid = child.pid;
     }
@@ -452,6 +462,9 @@ export async function startDevServer(task: Task, name: string, waitMs = 45_000):
     }
     const alive = await running(entry);
     return { ok: false, name, url, port, error: alive ? `The server started but nothing answers on port ${port} yet.` : 'The server stopped right after it started.', log: await logsOf(entry, 40) };
+    } finally {
+      if (port) reservedPorts.delete(port);
+    }
   });
 }
 
@@ -472,7 +485,12 @@ export async function devServerLogs(task: Task, name: string, lines = 200): Prom
 /** Stops every dev server of a task (archived or deleted); how many. */
 export async function stopTaskDevServers(taskId: string): Promise<number> {
   const list = load().filter((e) => e.taskId === taskId);
-  for (const e of list) await stopEntry(e);
+  for (const e of list) {
+    await withUnitLock(e.unit, async () => {
+      const cur = load().find((x) => x.unit === e.unit);
+      if (cur) await stopEntry(cur);
+    });
+  }
   // Their share links end with them (a restart keeps the link: only archive and delete come here).
   for (const sh of listShares(null, false).filter((x) => x.task === taskId && list.some((e) => e.port === x.port))) deleteShare(sh.id, null, false, true);
   return list.length;
