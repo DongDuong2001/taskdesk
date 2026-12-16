@@ -19,7 +19,8 @@ import { personHome } from './authz.ts';
 import { runAs } from './runas.ts';
 import { type Place, type PlaceStatus, httpsOrigin, setMacPlaces, sq } from './places.ts';
 import { execOnMac, macCanSpawn, macStatus, spawnOnMac } from './macchannel.ts';
-import { uploadCopyName, uploadPaths } from './uploadpaths.ts';
+import { uploadCopyName, uploadFileAllowed, uploadPaths } from './uploadpaths.ts';
+import { getTask } from './store.ts';
 import { taskVoiceFiles } from './voice.ts';
 
 /** The id of "my Mac" in every person's list of places (each person sees only their own). */
@@ -158,15 +159,19 @@ export async function fetchMacFiles(person: string | null, files: string[], task
  */
 export async function sendUploadsToMac(person: string | null, taskId: string, message: string): Promise<string> {
   const root = path.join(DATA_DIR, 'uploads') + path.sep;
-  const isFile = (p: string) => path.resolve(p).startsWith(root) && !!fs.statSync(p, { throwIfNoEntry: false })?.isFile();
+  const multi = isMultiplayer();
+  const resolveAllowed = (p: string) => uploadFileAllowed(p, DATA_DIR, person, taskId, multi, (id) => getTask(id)?.owner);
+  const isFile = (p: string) => resolveAllowed(p) !== null;
   const files = [...uploadPaths(message, root, isFile), ...taskVoiceFiles(message, taskId)];
   const home = macStatus(person).info?.home;
   if (!files.length || !home) return message;
   let out = message;
   for (const from of files) {
-    const name = uploadCopyName(path.resolve(from));
+    const real = resolveAllowed(from);
+    if (!real) continue;
+    const name = uploadCopyName(real);
     const to = path.posix.join(home, 'tmp', 'taskdesk-uploads', name);
-    if (await copyToMac(person, taskId, from, to)) out = out.split(from).join(to);
+    if (await copyToMac(person, taskId, real, to)) out = out.split(from).join(to);
     else console.error(`[${taskId}@my-mac] could not copy an upload to the Mac`);
   }
   return out;
