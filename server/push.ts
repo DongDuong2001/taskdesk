@@ -183,10 +183,12 @@ export function canDeliver(d: Device): boolean {
 }
 
 /** The phone was unpaired (or Apple says the token is gone). A relay phone is signed off there too. */
-export function removeDevice(token: string) {
+export function removeDevice(token: string, person?: string | null) {
   const list = loadDevices();
   const hash = tokenHash(token);
-  const gone = list.filter((d) => d.token === token || d.token === token.toLowerCase() || d.token === hash);
+  const matchesToken = (d: Device) => d.token === token || d.token === token.toLowerCase() || d.token === hash;
+  const matchesOwner = (d: Device) => person === undefined || (d.person ?? null) === (person ?? null);
+  const gone = list.filter((d) => matchesToken(d) && matchesOwner(d));
   if (!gone.length) return;
   saveDevices(list.filter((d) => !gone.includes(d)));
   for (const d of gone) if (d.relay) void relayUnregister(d.relay.url, d.relay);
