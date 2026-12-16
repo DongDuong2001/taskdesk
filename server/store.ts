@@ -17,6 +17,7 @@ import { addPrs, prsIn } from '../web/prs.ts';
 import { doneTodosOf, isPlanTool, nowOf, openTodosOf, planOf, type PlanItem } from './now.ts';
 
 import type { SessionCommand } from '../web/slash.ts';
+import { readJsonStrict } from './jsonfile.ts';
 import { fromDisk, intern, keepOnly, listsKey, TaskFileCache } from './taskfile.ts';
 
 export const DATA_DIR = process.env.TASKDESK_DATA ?? path.join(os.homedir(), '.taskdesk');
@@ -361,12 +362,7 @@ type Listener = (msg: unknown) => void;
 const listeners = new Set<Listener>();
 
 function load(): Task[] {
-  let list: Task[];
-  try {
-    list = JSON.parse(fs.readFileSync(TASKS_FILE, 'utf8')) as Task[];
-  } catch {
-    return [];
-  }
+  const list = readJsonStrict<Task[]>(TASKS_FILE, [], Array.isArray);
   let commands: Record<string, unknown[]> = {};
   try {
     commands = JSON.parse(fs.readFileSync(COMMANDS_FILE, 'utf8')) as Record<string, unknown[]>;
