@@ -51,6 +51,7 @@ export function localRefused(req: http.IncomingMessage): boolean {
 
 export function resolveCtx(req: http.IncomingMessage, opts: { allowLocal?: boolean } = {}): Ctx | 'forbidden' {
   if (!opts.allowLocal && localRefused(req)) return 'forbidden';
+  if (isServer() && !!process.env.TASKDESK_SOCKET?.trim() && !viaUnixSocket(req)) return 'forbidden';
   if (!isMultiplayer()) return LOCAL_CTX;
   if (!viaUnixSocket(req)) return 'forbidden';
   const login = loginHeader(req);
