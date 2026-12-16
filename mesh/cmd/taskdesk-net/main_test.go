@@ -206,3 +206,32 @@ func procAddr(s string) net.IP {
 	}
 	return net.IP(b)
 }
+
+func TestIsLoopbackListen(t *testing.T) {
+	for _, ok := range []string{"127.0.0.1:0", "127.0.0.1:5270", "[::1]:0", "localhost:8080"} {
+		if !isLoopbackListen(ok) {
+			t.Fatalf("expected %q to be loopback", ok)
+		}
+	}
+	for _, bad := range []string{"0.0.0.0:5270", ":5270", "192.168.1.10:5270", "bad", ""} {
+		if isLoopbackListen(bad) {
+			t.Fatalf("expected %q not to be loopback", bad)
+		}
+	}
+}
+
+func TestReadAuthKeyDoesNotBlockOnOpenPipe(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	defer pw.Close()
+	go func() {
+		_, _ = pw.Write([]byte("  tskey-auth-123  \n"))
+	}()
+	k, err := readAuthKey(bufio.NewReaderSize(pr, 4096))
+	if err != nil || k != "tskey-auth-123" {
+		t.Fatalf("unexpected key=%q err=%v", k, err)
+	}
+	if _, err := readAuthKey(bufio.NewReaderSize(strings.NewReader(strings.Repeat("a", 5000)), 4096)); err == nil {
+		t.Fatalf("expected error for oversized auth key")
+	}
+}
