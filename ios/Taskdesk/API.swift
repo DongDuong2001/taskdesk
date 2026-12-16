@@ -672,7 +672,9 @@ struct Pairing: Equatable {
             return Pairing(host: m.targetHost, port: m.targetPort, token: token, mesh: m, joinKey: key)
         }
         guard let host = get("host"), isTailnet(host) else { return nil }
-        return Pairing(host: host, port: Int(get("port") ?? "") ?? 5272, token: token)
+        let port = get("port").flatMap(Int.init) ?? 5272
+        guard (1 ... 65535).contains(port) else { return nil }
+        return Pairing(host: host, port: port, token: token)
     }
 
     /// A computer's join code (a new server's setup, `sudo taskdesk-join`, Add a computer): control, target and key but
@@ -692,8 +694,22 @@ struct Pairing: Equatable {
 
     /// Only Tailscale addresses (100.64.0.0/10) or MagicDNS names: a pairing link cannot point the app at another server.
     static func isTailnet(_ host: String) -> Bool {
-        if host.hasSuffix(".ts.net") { return true }
-        let p = host.split(separator: ".").compactMap { Int($0) }
+        let lower = host.lowercased()
+        if lower.hasSuffix(".ts.net") {
+            guard lower.count <= 253 else { return false }
+            let labels = lower.split(separator: ".", omittingEmptySubsequences: false)
+            guard labels.count >= 3 else { return false }
+            return labels.allSatisfy { label in
+                guard (1 ... 63).contains(label.count),
+                      let first = label.first, let last = label.last,
+                      first.isASCII && (first.isLetter || first.isNumber),
+                      last.isASCII && (last.isLetter || last.isNumber) else { return false }
+                return label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+            }
+        }
+        let raw = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard raw.count == 4, raw.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }) else { return false }
+        let p = raw.compactMap { Int($0) }
         return p.count == 4 && p[0] == 100 && (64 ... 127).contains(p[1]) && p.allSatisfy { (0 ... 255).contains($0) }
     }
 
