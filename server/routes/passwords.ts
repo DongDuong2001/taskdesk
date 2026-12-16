@@ -146,7 +146,7 @@ export function register(router: Router) {
       const body = await readBody(req, 45 * 1024 * 1024);
       // An agent adds; changing an item is login_change (which keeps the old values).
       if (what === 'item' && byAgent(ctx) && body.id !== undefined) return json(res, 403, { error: 'Change an item with login_change: it keeps the old values in the history.' });
-      if ((what === 'reveal' || what === 'code') && isMultiplayer() && fromThisMachine(req)) return json(res, 403, { error: 'Passwords are shown in the app only.' });
+      if ((what === 'reveal' || what === 'code') && isServer() && fromThisMachine(req)) return json(res, 403, { error: 'Passwords are shown in the app only.' });
       switch (what) {
         case 'vault': {
           // An agent makes only the person's first vault (the setup agent, after a yes on its card); more are the person's.
