@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, getEvents, listTasks, type ChatEvent } from './store.ts';
+import { writeTextAtomic } from './jsonfile.ts';
 
 export type ChatEntry = {
   /** ms */
@@ -252,8 +253,8 @@ export function backfill(person: string | null, outgoing: (ev: ChatEvent) => { t
   for (const [m, list] of byMonth) {
     const f = path.join(chatDir(person), `${m}.jsonl`);
     const rest = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '';
-    fs.writeFileSync(f, list.map((e) => `${JSON.stringify(e)}\n`).join('') + rest, { mode: 0o600 });
+    writeTextAtomic(f, list.map((e) => `${JSON.stringify(e)}\n`).join('') + rest, 0o600);
   }
-  fs.writeFileSync(mark, `${new Date().toISOString()} ${entries.length}\n`);
+  writeTextAtomic(mark, `${new Date().toISOString()} ${entries.length}\n`);
   return entries.length;
 }
