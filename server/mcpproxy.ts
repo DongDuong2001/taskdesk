@@ -370,7 +370,56 @@ export type ProxyOpts = {
   tabs?: { task: string; mark: (task: string | null, tool?: string) => void };
   /** Shared cache key for initialize / tools/list when each task uses its own upstream process (e.g. browser_mac). */
   cacheKey?: string;
+  /** Multiplayer: allowed directory roots for browser tool filePath arguments (person's home + own uploads). */
+  allowedRoots?: string[];
 };
+
+const BROWSER_PROXY_RE = /^browser(?:_[^@]+)?(?:@|$)/;
+
+function resolveCanonical(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    try {
+      return path.join(fs.realpathSync(path.dirname(abs)), path.basename(abs));
+    } catch {
+      return abs;
+    }
+  }
+}
+
+function insideRoot(target: string, root: string): boolean {
+  const realRoot = resolveCanonical(root);
+  const realTarget = resolveCanonical(target);
+  return realTarget === realRoot || realTarget.startsWith(realRoot + path.sep);
+}
+
+/** Rejects browser MCP tool calls that escape allowedRoots via filePath/path or navigate to non-http(s) URLs. */
+export function browserCallBlocked(proxyName: string, toolName: string, args: Record<string, unknown> | undefined, allowedRoots?: string[]): string | null {
+  if (!BROWSER_PROXY_RE.test(proxyName) || !args) return null;
+  if (typeof args.url === 'string') {
+    const u = args.url.trim();
+    if (u && !/^about:blank$/i.test(u) && !/^https?:\/\//i.test(u)) {
+      return `Browser tool ${toolName} only allows http(s) or about:blank URLs.`;
+    }
+  }
+  if (allowedRoots) {
+    const paths: string[] = [];
+    for (const k of ['filePath', 'path'] as const) {
+      if (typeof args[k] === 'string' && args[k].trim()) paths.push(args[k]);
+    }
+    if (Array.isArray(args.filePaths)) {
+      for (const p of args.filePaths) if (typeof p === 'string' && p.trim()) paths.push(p);
+    }
+    for (const p of paths) {
+      if (!allowedRoots.some((r) => insideRoot(p, r))) {
+        return `Browser tool ${toolName} cannot access "${p}" outside your own home or uploads folder.`;
+      }
+    }
+  }
+  return null;
+}
 
 export function proxyServer(name: string, config: McpServerConfig, cwd = os.homedir(), opts: ProxyOpts = {}): McpSdkServerConfigWithInstance {
   const cfg = config as Cfg;
@@ -392,6 +441,11 @@ export function proxyServer(name: string, config: McpServerConfig, cwd = os.home
         const why = (cfg.type as string | undefined) === 'mac' && call?.name ? realPointerUse(call.name, call.arguments) : null;
         if (why) {
           void t.send({ jsonrpc: '2.0', id: m.id, result: realPointerRefusal(why, userName(cfg.person ?? null), macOs(cfg)) } as JSONRPCMessage).catch(() => {});
+          return;
+        }
+        const blocked = call?.name ? browserCallBlocked(name, call.name, call.arguments, opts.allowedRoots) : null;
+        if (blocked) {
+          void t.send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: blocked }], isError: true } } as JSONRPCMessage).catch(() => {});
           return;
         }
         const tabs = opts.tabs;
