@@ -1732,7 +1732,8 @@ async function taskServers(task: Task, run: Run, owner: Person | null, remote: b
       // The server browser's own profiles (not browser_mac): the tabs this task's agent uses belong to this task.
       const profile = name === 'browser' ? profileFor(owner?.id ?? null) : name.startsWith('browser_') ? name.slice(8) : null;
       const tabs = profile ? { task: task.id, mark: (t: string | null, tool?: string) => setCallingTask(profile, t, tool) } : undefined;
-      servers[name] = proxyServer(owner ? `${name}@${owner.id}` : name, cfg, os.homedir(), { tabs });
+      const allowedRoots = owner ? [personHome(owner), path.join(DATA_DIR, 'uploads', 'people', owner.id)] : undefined;
+      servers[name] = proxyServer(owner ? `${name}@${owner.id}` : name, cfg, os.homedir(), { tabs, allowedRoots });
     }
     // Computer use on the person's computer: its Cua Driver, started there through the computer channel, for a person
     // who lets agents run on it without asking (it acts at once, without a card). A Mac: `cua_mac`, also while it is
