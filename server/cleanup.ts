@@ -28,6 +28,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { DATA_DIR } from './store.ts';
+import { writeJsonAtomic } from './jsonfile.ts';
 
 export const GRACE_MS = 10 * 60_000;
 const TICK_MS = 30_000;
@@ -125,8 +126,7 @@ function load(): CleanupState | null {
 
 function save(s: CleanupState) {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(s));
+    writeJsonAtomic(FILE, s);
   } catch (e) {
     console.warn('cleanup:', (e as Error).message);
   }
