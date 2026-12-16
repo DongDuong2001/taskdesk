@@ -18,6 +18,7 @@ import { DATA_DIR } from './store.ts';
 import { getSettings } from './settings.ts';
 import { cleanEnv } from './env.ts';
 import { caps, isServer } from './mode.ts';
+import { readJsonStrict, writeJsonAtomic } from './jsonfile.ts';
 import { getPerson, isMultiplayer, listPeople } from './people.ts';
 import { ACCOUNT_ID, runAs, wrapperHasAccounts, wrapperHasAgentKeys, wrapperHasSharedFrom } from './runas.ts';
 import { providerShares, type ProviderAccountGrant } from './providersharing.ts';
@@ -147,19 +148,14 @@ const DEMO = process.env.TASKDESK_DEMO === '1';
 
 /** The list as saved. Only add, update and remove read it: they save it back unchanged but for their own change. */
 function loadSaved(): Provider[] {
-  try {
-    const list = JSON.parse(fs.readFileSync(FILE, 'utf8')) as Provider[];
-    return Array.isArray(list) ? list.filter((p) => p.id !== 'claude' && p.kind in KINDS && (p.kind !== 'acp' || !!agentSpec(p.agent))) : [];
-  } catch {
-    return [];
-  }
+  const list = readJsonStrict<Provider[]>(FILE, [], Array.isArray);
+  return list.filter((p) => p.id !== 'claude' && p.kind in KINDS && (p.kind !== 'acp' || !!agentSpec(p.agent)));
 }
 /** The list as everything else sees it: a custom endpoint's default key name and address fix applied at read time
  *  (never saved), so a later change of the rule reaches providers saved before it. */
 const load = (): Provider[] => loadSaved().map(withCustomKey);
 function save(list: Provider[]) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(FILE, JSON.stringify(list, null, 2));
+  writeJsonAtomic(FILE, list, { indent: 2 });
 }
 
 export const listProviders = (): Provider[] => [CLAUDE, ...load()];
