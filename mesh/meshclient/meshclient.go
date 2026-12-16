@@ -421,7 +421,8 @@ func (n *Node) handler(target string) http.Handler {
 			dropSecretCookie(r.Out)
 			// Never let the device claim an identity: the server's serve sets these from the node.
 			for k := range r.Out.Header {
-				if strings.HasPrefix(strings.ToLower(k), "tailscale-") {
+				lk := strings.ToLower(k)
+				if strings.HasPrefix(lk, "tailscale-") || lk == "x-taskdesk-person" || strings.HasPrefix(lk, "x-forwarded-") {
 					r.Out.Header.Del(k)
 				}
 			}
@@ -439,17 +440,8 @@ func (n *Node) handler(target string) http.Handler {
 		ModifyResponse: func(res *http.Response) error {
 			// Redirects to the server's own name (or a per-share origin) stay on the proxy.
 			if loc := res.Header.Get("Location"); loc != "" {
-				if strings.HasPrefix(loc, origin) {
-					res.Header.Set("Location", self+strings.TrimPrefix(loc, origin))
-				} else if u, err := url.Parse(loc); err == nil && u.Scheme == "http" {
-					shareSuffix := ".share." + strings.ToLower(host)
-					if h := strings.ToLower(u.Hostname()); strings.HasSuffix(h, shareSuffix) {
-						id := strings.TrimSuffix(h, shareSuffix)
-						if _, ok := parseShareLocalHost(id+".share.localhost:"+localPort, localPort); ok {
-							u.Host = id + ".share.localhost:" + localPort
-							res.Header.Set("Location", u.String())
-						}
-					}
+				if next := rewriteLocation(loc, origin, self, host, localPort); next != "" {
+					res.Header.Set("Location", next)
 				}
 			}
 			return nil
@@ -549,6 +541,34 @@ func (n *Node) lookup(ctx context.Context, name string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("meshclient: %s is not on the mesh (yet)", name)
+}
+
+func sameOriginPrefix(loc, origin string) bool {
+	if loc == origin {
+		return true
+	}
+	if !strings.HasPrefix(loc, origin) {
+		return false
+	}
+	next := loc[len(origin)]
+	return next == '/' || next == '?' || next == '#'
+}
+
+func rewriteLocation(loc, origin, self, host, localPort string) string {
+	if sameOriginPrefix(loc, origin) {
+		return self + strings.TrimPrefix(loc, origin)
+	}
+	if u, err := url.Parse(loc); err == nil && u.Scheme == "http" {
+		shareSuffix := ".share." + strings.ToLower(host)
+		if h := strings.ToLower(u.Hostname()); strings.HasSuffix(h, shareSuffix) {
+			id := strings.TrimSuffix(h, shareSuffix)
+			if _, ok := parseShareLocalHost(id+".share.localhost:"+localPort, localPort); ok {
+				u.Host = id + ".share.localhost:" + localPort
+				return u.String()
+			}
+		}
+	}
+	return ""
 }
 
 func same(a, b string) bool {
