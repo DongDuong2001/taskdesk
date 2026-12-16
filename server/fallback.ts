@@ -204,7 +204,8 @@ export function resetsIn(text: string): number | null {
     const unit = (/^(?:milliseconds?|ms)$/i.test(u) ? 'ms' : u[0].toLowerCase()) as 'ms' | 'd' | 'h' | 'm' | 's';
     ms += Number(n) * { ms: 1, d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 }[unit];
   }
-  return Math.round(ms) || null;
+  if (!Number.isFinite(ms)) return null;
+  return Math.min(Math.round(ms), MAX_RESET_MS) || null;
 }
 
 /** A short text that says a quota or the credits are gone. The same words can be an agent's answer about something else
@@ -251,8 +252,14 @@ export class LimitBook {
     this.map.delete(this.key(person, provider));
   }
   until(person: string | null, provider: string, now = Date.now()): number | null {
-    const u = this.map.get(this.key(person, provider));
-    return u !== undefined && u > now ? u : null;
+    const k = this.key(person, provider);
+    const u = this.map.get(k);
+    if (u === undefined) return null;
+    if (u <= now) {
+      this.map.delete(k);
+      return null;
+    }
+    return u;
   }
   limited(person: string | null, provider: string, now = Date.now()): boolean {
     return this.until(person, provider, now) !== null;
