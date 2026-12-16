@@ -73,9 +73,29 @@ export class SocketTransport extends EventEmitter {
   }
 }
 
-/** Methods an agent may not call: closing or crashing the shared browser (the service owns its life). Extensions.* too:
- * only Taskdesk loads extensions (its live video, livevideo.ts), and an agent may not read their storage. */
-const AGENT_BLOCKED = new Set(['Browser.close', 'Browser.crash', 'Browser.crashGpuProcess', 'Target.exposeDevToolsProtocol']);
+/** Methods an agent may not call: closing or crashing the shared browser (the service owns its life), Extensions.*,
+ *  and filesystem-accessing CDP methods (file inputs and download directories) so an agent cannot read/write service files. */
+const AGENT_BLOCKED = new Set([
+  'Browser.close',
+  'Browser.crash',
+  'Browser.crashGpuProcess',
+  'Target.exposeDevToolsProtocol',
+  'DOM.setFileInputFiles',
+  'Browser.setDownloadBehavior',
+  'Page.setDownloadBehavior',
+]);
+
+/** Returns an error string when an agent CDP call is forbidden, or null when allowed. */
+export function agentCdpBlocked(method: string, params?: Record<string, unknown>): string | null {
+  if (AGENT_BLOCKED.has(method) || method.startsWith('Extensions.')) return `${method} is not allowed here: Taskdesk owns this browser.`;
+  if ((method === 'Page.navigate' || method === 'Target.createTarget') && typeof params?.url === 'string') {
+    const raw = params.url.trim();
+    if (raw && !/^about:blank$/i.test(raw) && !/^https?:\/\//i.test(raw)) {
+      return `${method} only allows http(s) or about:blank URLs for agents.`;
+    }
+  }
+  return null;
+}
 /** Agent calls that use a tab (navigate, input, look at it, bring it to the front), not the setup on attach. */
 export const USES_TAB = /^(Page\.(navigate|reload|navigateToHistoryEntry|captureScreenshot|bringToFront|printToPDF)|Input\.\w+|Accessibility\.getFullAXTree|Target\.activateTarget|Emulation\.setDeviceMetricsOverride)$/;
 /** An agent message within this window counts as "the agent is using this tab". */
@@ -498,7 +518,8 @@ export class CdpMux extends EventEmitter {
       return;
     }
     const answer = (error: string) => c.sink(JSON.stringify({ id: m.id, error: { code: -32000, message: error }, ...(m.sessionId ? { sessionId: m.sessionId } : {}) }));
-    if (c.kind === 'agent' && (AGENT_BLOCKED.has(m.method) || m.method.startsWith('Extensions.'))) return answer(`${m.method} is not allowed here: Taskdesk owns this browser.`);
+    const blocked = c.kind === 'agent' ? agentCdpBlocked(m.method, m.params) : null;
+    if (blocked) return answer(blocked);
     let sessionId = m.sessionId;
     if (!sessionId) sessionId = c.browserSession;
     else if (sessionId !== c.browserSession && !c.sessions.has(sessionId)) return answer('Session not found');
