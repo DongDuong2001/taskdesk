@@ -34,7 +34,8 @@ OOMPolicy=continue
 # Same limits as taskdesk.service, where Chrome ran before.
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/srv/taskdesk /home/taskdesk
+ReadWritePaths=/srv/taskdesk/data/browser /srv/taskdesk/data/uploads /home/taskdesk
+InaccessiblePaths=/srv/taskdesk/secrets /srv/taskdesk/data/mobile-tokens /srv/taskdesk/data/passwords /srv/taskdesk/data/people.json
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
