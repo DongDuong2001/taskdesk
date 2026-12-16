@@ -329,7 +329,7 @@ export async function identify(req: http.IncomingMessage, ctx: Ctx): Promise<Mac
   if (!kind) return 'Only a computer (Mac, Windows, Linux) can connect here.';
   // Never this server itself, nor another server: agents here have the same Tailscale login as the server's owner,
   // and servers are tagged nodes (a person's computer never is).
-  if (kind !== 'mac' && (w.login === 'tagged-devices' || (await isSelf(ip, w.node.id)))) return 'This server cannot be its own computer.';
+  if (w.login === 'tagged-devices' || (await isSelf(ip, w.node.id))) return 'This server cannot be its own computer.';
   if (isMultiplayer()) {
     const p = personByLogin(w.login);
     if (!p || p.id !== ctx.person) return 'This computer belongs to another login.';
