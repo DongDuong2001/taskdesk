@@ -410,14 +410,25 @@ if [ "$incognito" = 1 ]; then
   fi
   buid=$(cat "$b/uid")
   [[ $buid =~ ^[0-9]+$ ]] && [ "$buid" -ge "$BOX_UID_MIN" ] && [ "$buid" -le "$BOX_UID_MAX" ] || die "box $box has a bad uid"
-  # The person's Claude Code version, as a copy root owns. Older copies go once two newer ones are there.
-  real=$(readlink -f "$home/.local/bin/claude")
-  ver=$(basename "$real")
+  # The person's Claude Code version, copied as the unprivileged user ($uid:$gid) into a per-person root-owned
+  # directory ($BOXES/bin/$person), never opening user-controlled symlinks as root and keyed by SHA-256 rather than
+  # file size so users cannot poison each other's incognito binaries or disclose root-readable files.
+  install -d -m 0700 -o root -g root "$BOXES/bin/$person"
+  real=$(setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- /usr/bin/readlink -f -- "$home/.local/bin/claude" 2>/dev/null || true)
+  ver=$(basename -- "${real:-current}")
   [[ $ver =~ ^[A-Za-z0-9._-]{1,40}$ ]] || ver=current
-  bin=$BOXES/bin/claude-$ver
-  if [ ! -x "$bin" ] || [ "$(stat -c %s "$bin")" != "$(stat -c %s "$real")" ]; then
-    cp --no-preserve=all -- "$real" "$bin.new.$$" && chmod 0755 "$bin.new.$$" && mv -f -- "$bin.new.$$" "$bin" || { rm -f -- "$bin.new.$$"; die "could not copy Claude Code for the box"; }
-    ls -1t "$BOXES"/bin/claude-* 2>/dev/null | tail -n +3 | while IFS= read -r old; do rm -f -- "$old"; done
+  bin=$BOXES/bin/$person/claude-$ver
+  tmp_bin=$bin.new.$$
+  setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- /bin/cat -- "$home/.local/bin/claude" >"$tmp_bin" \
+    || { rm -f -- "$tmp_bin"; die "could not copy Claude Code for the box"; }
+  [ -s "$tmp_bin" ] || { rm -f -- "$tmp_bin"; die "Claude Code binary is empty"; }
+  new_hash=$(sha256sum -- "$tmp_bin" | awk '{print $1}')
+  old_hash=$([ -x "$bin" ] && sha256sum -- "$bin" | awk '{print $1}' || true)
+  if [ "$new_hash" != "$old_hash" ]; then
+    chmod 0755 "$tmp_bin" && mv -f -- "$tmp_bin" "$bin" || { rm -f -- "$tmp_bin"; die "could not install Claude Code for the box"; }
+    ls -1t "$BOXES/bin/$person"/claude-* 2>/dev/null | tail -n +3 | while IFS= read -r old; do rm -f -- "$old"; done
+  else
+    rm -f -- "$tmp_bin"
   fi
   flock -u 9
   exec 9>&-
@@ -539,9 +550,10 @@ if [ -n "$shared_from" ] && [ "$mode" = agy ]; then
   agy_home=$ACCOUNTS/$person/shared-${shared_from}${account:+-$account}
   [ -e "$agy_home" ] || [ -L "$agy_home" ] || install -d -m 0700 -o "$person" -g "$(id -g "$person")" "$agy_home"
   [ -d "$agy_home" ] && [ ! -L "$agy_home" ] && [ "$(stat -c %u -- "$agy_home")" = "$uid" ] || die "$agy_home must be the person's own folder"
-  setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
-    /bin/sh -c 'umask 077; mkdir -p -- "$1/.gemini/antigravity-cli" && cat > "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" && mv -f -- "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" "$1/.gemini/antigravity-cli/antigravity-oauth-token"' \
-    _ "$agy_home" <"$src_token"
+  setpriv --reuid="$src_uid" --regid="$(id -g "$shared_from")" --clear-groups --no-new-privs -- /bin/cat -- "$src_token" \
+    | setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
+      /bin/sh -c 'umask 077; mkdir -p -- "$1/.gemini/antigravity-cli" && cat > "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" && mv -f -- "$1/.gemini/antigravity-cli/antigravity-oauth-token.tmp" "$1/.gemini/antigravity-cli/antigravity-oauth-token"' \
+      _ "$agy_home"
   [ "$sandbox" = 1 ] && run+=(-p "ReadWritePaths=$agy_home")
   run+=(-E "TASKDESK_AGY_HOME=$agy_home" -E "TASKDESK_REAL_HOME=$home" -E "HOME=$agy_home")
 elif [ -n "$account" ] && { [ "$mode" = agy ] || { [ "$mode" = pty ] && [[ $account == antigravity-* ]]; }; }; then
@@ -562,12 +574,13 @@ if [ -n "$shared_from" ] && [ "$mode" = codex ]; then
   src_dir=$src_home/.codex
   [ -n "$account" ] && src_dir=$src_home/.codex-accounts/$account
   src_auth=$src_dir/auth.json
-  [ ! -L "$src_dir" ] && [ -f "$src_auth" ] && [ ! -L "$src_auth" ] && [ "$(stat -c %u -- "$src_auth")" = "$src_uid" ] \
+  [ ! -L "$src_home/.codex-accounts" ] && [ ! -L "$src_dir" ] && [ -f "$src_auth" ] && [ ! -L "$src_auth" ] && [ "$(stat -c %u -- "$src_auth")" = "$src_uid" ] \
     || die "shared Codex auth missing or invalid for $shared_from"
   codex_shared_home=$home/.codex-accounts/shared-${shared_from}${account:+-$account}
-  setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
-    /bin/sh -c 'umask 077; mkdir -p -- "$1" && cat > "$1/auth.json.tmp" && mv -f -- "$1/auth.json.tmp" "$1/auth.json"' \
-    _ "$codex_shared_home" <"$src_auth"
+  setpriv --reuid="$src_uid" --regid="$(id -g "$shared_from")" --clear-groups --no-new-privs -- /bin/cat -- "$src_auth" \
+    | setpriv --reuid="$uid" --regid="$gid" --clear-groups --no-new-privs -- \
+      /bin/sh -c 'umask 077; mkdir -p -- "$1" && cat > "$1/auth.json.tmp" && mv -f -- "$1/auth.json.tmp" "$1/auth.json"' \
+      _ "$codex_shared_home"
   run+=(-E "CODEX_HOME=$codex_shared_home")
 elif [ -n "$account" ] && { [ "$mode" = codex ] || { [ "$mode" = pty ] && [[ $account != antigravity-* ]]; }; }; then
   run+=(-E "CODEX_HOME=$home/.codex-accounts/$account")
