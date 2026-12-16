@@ -8,8 +8,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-srv-ready-'));
 process.env.TASKDESK_DATA = dir;
 process.env.TASKDESK_MODE = 'server';
 process.env.TASKDESK_ACCOUNTS = 'WORK,PERSONAL';
-process.env.TASKDESK_ACCOUNT_WORK_TOKEN = 'sk-ant-oat01-work-token-12345678901234567890';
-process.env.TASKDESK_ACCOUNT_PERSONAL_TOKEN = 'sk-ant-oat01-pers-token-12345678901234567890';
+process.env.TASKDESK_ACCOUNT_WORK_TOKEN = 't-work';
+process.env.TASKDESK_ACCOUNT_PERSONAL_TOKEN = 't-personal';
 
 // Seed state where active ('personal') is limited in the future, while 'work' has already reset
 fs.writeFileSync(
