@@ -4794,6 +4794,45 @@ export function runFromSnap(taskId: string, s: RunSnap): Run {
   return run;
 }
 
+const RELAY_TOKENS_FILE = () => path.join(DATA_DIR, 'relay-tokens.json');
+
+function loadRelayTokens(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(RELAY_TOKENS_FILE(), 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRelayToken(taskId: string, token: string): void {
+  const tokens = loadRelayTokens();
+  tokens[taskId] = token;
+  const file = RELAY_TOKENS_FILE();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(tokens), { mode: 0o600 });
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, file);
+}
+
+function takeRelayToken(taskId: string): string | undefined {
+  const tokens = loadRelayTokens();
+  const tok = tokens[taskId];
+  if (!tok) return undefined;
+  delete tokens[taskId];
+  const file = RELAY_TOKENS_FILE();
+  if (Object.keys(tokens).length === 0) {
+    fs.rmSync(file, { force: true });
+  } else {
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(tokens), { mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, file);
+  }
+  return tok;
+}
+
 /**
  * Lets go of a session under the relay without ending it (the service stops): the SDK gets no new lines, answers what
  * it already has (MCP calls, hooks; at most 15 s, the rest goes again to the next service), readSession takes in what
@@ -4823,10 +4862,13 @@ async function detach(taskId: string, run: Run): Promise<void> {
   const unsent = [...run.inbox.takeUnsent(), ...run.inbox.late, ...run.inbox.held];
   run.inbox.late.length = 0;
   run.inbox.held.length = 0;
+
   // Codex and agy reach Taskdesk's MCP endpoint with the task's token, and so does a Claude session through its
   // protected connectors (/vaultmcp, vaultServers): the session keeps sending it, so it must stay the same after the restart.
+  // Keep the token in a 0600 server-only file, never inside Task.relay (which is broadcast to teammates).
   const token = engine ? mcpTokenFor(taskId) : issuedMcpToken(taskId);
-  const snap: RelaySnap = { unit: run.unit ?? unitForTask(taskId), offset: relay?.offset ?? 0, pending: relay?.openRequests() ?? [], at: Date.now(), init: relay?.initResponse, run: snapshotRun(taskId, run), ...(engine ? { engine } : {}), ...(token ? { token } : {}) };
+  if (token) saveRelayToken(taskId, token);
+  const snap: RelaySnap = { unit: run.unit ?? unitForTask(taskId), offset: relay?.offset ?? 0, pending: relay?.openRequests() ?? [], at: Date.now(), init: relay?.initResponse, run: snapshotRun(taskId, run), ...(engine ? { engine } : {}) };
   if (t) updateTask(taskId, { busy: true, relay: snap as unknown as Task['relay'], queue: [...t.queue, ...unsent.map((p) => ({ text: p.text, mode: run.mode }))] });
   run.parked = true;
   if (relay) relay.detach();
@@ -4931,7 +4973,8 @@ export function recover() {
     }
     const snap = (t.relay ?? null) as RelaySnap | null;
     if (snap) updateTask(t.id, { relay: null });
-    if (snap?.token) restoreMcpToken(t.id, snap.token);
+    const relayTok = takeRelayToken(t.id) ?? snap?.token;
+    if (relayTok) restoreMcpToken(t.id, relayTok);
     if (!t.busy) {
       if (cutBetweenTurns(t)) settleCut(t);
       continue;
