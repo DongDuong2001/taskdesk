@@ -13,6 +13,7 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { cleanEnv } from './env.ts';
 import { caps, hubName, isServer } from './mode.ts';
+import { writeJsonAtomic } from './jsonfile.ts';
 import { type Person, getPerson, isMultiplayer, listPeople } from './people.ts';
 import type { Ctx } from './ctx.ts';
 import { listTasks } from './store.ts';
@@ -153,8 +154,7 @@ const loadCache = () => readJson<Record<string, Usage>>(usageFile(), {});
 function saveUsage(email: string, u: Usage) {
   const all = loadCache();
   all[email] = u;
-  fs.mkdirSync(path.dirname(usageFile()), { recursive: true });
-  fs.writeFileSync(usageFile(), JSON.stringify(all, null, 2));
+  writeJsonAtomic(usageFile(), all, { indent: 2 });
 }
 
 const toMs = (v: unknown): number | null => {
