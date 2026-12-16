@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -26,3 +27,32 @@ export function uploadPaths(message: string, root: string, isFile: (p: string) =
 /** The file name an upload gets in the agent's ~/tmp/taskdesk-uploads: its day folder and name, safe for a shell. */
 export const uploadCopyName = (real: string): string =>
   `${path.basename(path.dirname(real))}-${path.basename(real)}`.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_').slice(-200);
+
+/**
+ * Resolves `p` with `realpathSync` under `<dataDir>/uploads` and verifies it is a regular file that `person`
+ * (or `taskId` for place-staged files) is allowed to read in multiplayer mode. Returns the canonical path or null.
+ */
+export function uploadFileAllowed(
+  p: string,
+  dataDir: string,
+  person: string | null,
+  taskId: string,
+  multiplayer: boolean,
+  taskOwnerOf: (id: string) => string | undefined,
+): string | null {
+  let realRoot: string;
+  let real: string;
+  try {
+    realRoot = fs.realpathSync(path.join(dataDir, 'uploads'));
+    real = fs.realpathSync(path.resolve(p));
+    if (!fs.statSync(real).isFile()) return null;
+  } catch {
+    return null;
+  }
+  if (!real.startsWith(realRoot + path.sep)) return null;
+  if (!multiplayer) return real;
+  const rel = path.relative(realRoot, real).split(path.sep);
+  if (rel[0] === 'people') return person !== null && rel[1] === person ? real : null;
+  if (rel[0] === 'places') return rel[1] === taskId || (person !== null && taskOwnerOf(rel[1]) === person) ? real : null;
+  return null;
+}
