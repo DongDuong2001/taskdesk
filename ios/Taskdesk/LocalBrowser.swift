@@ -910,16 +910,25 @@ private struct PreviewWebView: UIViewRepresentable {
 
     /// The server's path (with the query) for a web view address; nil for anything but `/local-browser/…` or `/preview/…` of this scheme.
     nonisolated static func serverPath(_ u: URL) -> String? {
-        guard u.scheme == scheme, u.host == host, let c = URLComponents(url: u, resolvingAgainstBaseURL: false),
-              (c.percentEncodedPath.hasPrefix("/local-browser/") || c.percentEncodedPath.hasPrefix("/preview/")), !c.percentEncodedPath.contains("/../") else { return nil }
-        return c.percentEncodedPath + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
+        guard u.scheme == scheme, u.host == host, let c = URLComponents(url: u, resolvingAgainstBaseURL: false) else { return nil }
+        let raw = c.percentEncodedPath
+        let lower = raw.lowercased()
+        guard (raw.hasPrefix("/local-browser/") || raw.hasPrefix("/preview/")),
+              !lower.contains("%2f"), !lower.contains("%5c"), !lower.contains("\\"), !lower.contains("%00") else { return nil }
+        let segments = c.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard !segments.contains("..") else { return nil }
+        return raw + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
     /// A web view cannot be handed a redirect by a scheme handler: a page that goes on at once instead (the server
     /// redirects a folder's address to the one with a slash, so its relative links work).
     nonisolated static func redirectPage(to location: String, from: URL) -> Data? {
-        guard let next = URL(string: location, relativeTo: from)?.absoluteURL, next.scheme == scheme else { return nil }
-        let to = next.absoluteString.replacingOccurrences(of: "\"", with: "%22")
+        guard let next = URL(string: location, relativeTo: from)?.absoluteURL, Self.serverPath(next) != nil else { return nil }
+        let to = next.absoluteString
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "\"", with: "%22")
+            .replacingOccurrences(of: "<", with: "%3C")
+            .replacingOccurrences(of: ">", with: "%3E")
         return Data("<!doctype html><meta http-equiv=\"refresh\" content=\"0;url=\(to)\">".utf8)
     }
 
