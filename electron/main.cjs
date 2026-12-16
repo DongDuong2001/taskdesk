@@ -604,11 +604,15 @@ ipcMain.handle('update:set-channel', (e, channel) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   return updater.setUpdateChannel(String(channel));
 });
-ipcMain.handle('update:now', () => new Promise((resolve) => updateNow(resolve)));
+ipcMain.handle('update:now', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return new Promise((resolve) => updateNow(resolve));
+});
 // The welcome tour's "About you" step (and the end of the tour): start at login from now on. Only on the Mac does it
 // need the page: there macOS shows a notice when the item is added, and the tour says so right before. Windows (at
 // start, through Squirrel) and Linux (XDG autostart, linux.cjs) set it up quietly by themselves.
-ipcMain.handle('app:start-at-login', () => {
+ipcMain.handle('app:start-at-login', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
   if (!MAC || !app.getPath('exe').includes('/Applications/')) return false;
   if (!app.getLoginItemSettings().openAtLogin) app.setLoginItemSettings({ openAtLogin: true });
   return true;
@@ -1165,27 +1169,33 @@ function createWindow() {
     }
     if (url.startsWith(connect.RETRY_URL)) {
       e.preventDefault();
-      retryNow();
+      if (onOwnPage()) retryNow();
       return;
     }
     if (url.startsWith(connect.SERVER_URL)) {
       e.preventDefault();
-      setServer(url);
+      if (onOwnPage()) setServer(url);
       return;
     }
     // The server cannot be reached: the offline page's "Change server" (the same as File › Change Server…).
     if (url.startsWith(connect.CHANGE_URL)) {
       e.preventDefault();
-      changeServer();
+      if (onOwnPage()) changeServer();
       return;
     }
     // The server is down: the Mac's own Taskdesk (the private window) keeps the local tasks going.
     if (url.startsWith(connect.LOCAL_URL)) {
       e.preventDefault();
-      openPrivate();
+      if (onOwnPage()) openPrivate();
       return;
     }
-    if (!sameOrigin(url) && !url.startsWith('data:')) {
+    if (!sameOrigin(url) && url !== ownPage) {
+      e.preventDefault();
+      openInBrowser(url);
+    }
+  });
+  win.webContents.on('will-redirect', (e, url) => {
+    if (!sameOrigin(url) && url !== ownPage) {
       e.preventDefault();
       openInBrowser(url);
     }
@@ -1341,14 +1351,24 @@ function openPrivate() {
   privateWin.webContents.on('will-navigate', (e, url) => {
     if (url.startsWith(connect.RETRY_URL)) {
       e.preventDefault();
-      void loadPrivate();
+      if (privateWin.webContents.getURL().startsWith('data:')) void loadPrivate();
       return;
     }
     let origin = null;
     try {
       origin = new globalThis.URL(url).origin;
     } catch {}
-    if (origin !== PRIVATE_ORIGIN && !url.startsWith('data:')) {
+    if (origin !== PRIVATE_ORIGIN) {
+      e.preventDefault();
+      openInBrowser(url);
+    }
+  });
+  privateWin.webContents.on('will-redirect', (e, url) => {
+    let origin = null;
+    try {
+      origin = new globalThis.URL(url).origin;
+    } catch {}
+    if (origin !== PRIVATE_ORIGIN) {
       e.preventDefault();
       openInBrowser(url);
     }
