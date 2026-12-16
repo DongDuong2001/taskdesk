@@ -1400,6 +1400,9 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
     ...(by === 'person' ? { autoTurns: 0 } : {}),
   });
   const fromPerson = by === 'person' && !redelivered;
+  let message = '';
+  let provider!: Provider;
+  try {
   // Automatic (modelroute.ts): the start pick (subscription and model) before the first turn; "use opus" moves up.
   if (task.route && subscriptionOf(getProvider(task.provider), task.owner ?? null)) {
     if (task.route.pick === 'pending') await routeStart(task.id, text);
@@ -1428,11 +1431,11 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
   // The person's Mac has been away longer than the grace: the turn runs on the server (the handover below).
   if (failOverAllowed(task) && !macConnected(task.owner ?? null) && macFailoverIn(macAwayFor(task.owner ?? null)) === 0) task = moveToServer(task.id) ?? task;
   const keptText = kept.map((n) => `\n\n${n}`).join('');
-  let message = task.incognito ? text : text + note + open + keptText;
+  message = task.incognito ? text : text + note + open + keptText;
   // What the agent reads of this turn without the cards still open (those are told again in every turn): kept when no
   // session starts (`unreadTurn`).
   let own = task.incognito ? text : text + note + keptText;
-  const provider = getProvider(task.provider);
+  provider = getProvider(task.provider);
   const removed = !!task.provider && provider.id !== task.provider;
   // Fresh scheduled runs (WorkflowJob.fresh): the run and its own follow-ups go on in the run's session. The person
   // (or an answer to a card) goes to the task's own session, which first hears what the fresh runs did.
@@ -1522,6 +1525,13 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
 
   // A new session of the WhatsApp chat starts with its open threads and the last two days of the chat.
   if (isChat(task) && !fresh && !task.sessionId) message = `${chatContext(task.owner ?? null, chatNotesDir(task.owner ?? null, homeOf(task)), ownerName(task), 'new')}\n\n${message}`;
+  } catch (err) {
+    cleanupRun(task.id, run);
+    if (run.abort.signal.aborted) run.outcome.aborted = !run.sendNow;
+    else run.outcome.error = err instanceof Error ? err.message : String(err);
+    await afterTurn(task.id, run);
+    return;
+  }
 
   await driveTurn(task, run, provider, async () => {
     providerOf(task);
@@ -1554,6 +1564,16 @@ async function runTurn(task0: Task, text: string, mode: Mode, by: UserBy, askId?
 
 /** Runs a turn (`go`) and what follows it: errors into the outcome, the session's last entry, afterTurn. Also the
  *  second half of a turn a restart interrupted (reattach). */
+function cleanupRun(taskId: string, run: Run, provider?: Provider) {
+  // Also after a stop or an error (no result came): the next message's parent is the session's last entry.
+  if (provider && run.lastUuid && can(engineOf(provider), 'rewind') && (run.fresh ? getTask(taskId)?.freshRun?.sessionId : getTask(taskId)?.sessionId)) saveSession(taskId, { lastUuid: run.lastUuid });
+  // Only this turn's own entry: a newer turn of the task (started while this one ended) keeps its own.
+  if (running.get(taskId) === run) running.delete(taskId);
+  clearTimeout(run.idleTimer);
+  run.inbox.close();
+  if (!run.parked) endSubagents(taskId);
+}
+
 async function driveTurn(task: Task, run: Run, provider: Provider, go: () => Promise<void>) {
   run.engineKind = engineOf(provider);
   try {
@@ -1568,13 +1588,7 @@ async function driveTurn(task: Task, run: Run, provider: Provider, go: () => Pro
       run.outcome.error = withRefusal(error, run.refusal ?? null);
     }
   } finally {
-    // Also after a stop or an error (no result came): the next message's parent is the session's last entry.
-    if (run.lastUuid && can(engineOf(provider), 'rewind') && (run.fresh ? getTask(task.id)?.freshRun?.sessionId : getTask(task.id)?.sessionId)) saveSession(task.id, { lastUuid: run.lastUuid });
-    // Only this turn's own entry: a newer turn of the task (started while this one ended) keeps its own.
-    if (running.get(task.id) === run) running.delete(task.id);
-    clearTimeout(run.idleTimer);
-    run.inbox.close();
-    if (!run.parked) endSubagents(task.id);
+    cleanupRun(task.id, run, provider);
   }
   // Ended by a service stop at a safe point: the task stays busy and goes on after the restart (recover).
   if (run.parked) return;
