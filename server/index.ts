@@ -26,7 +26,7 @@ import { startGithubRefresh } from './github.ts';
 import { handleVaultMcp } from './vaultmcp.ts';
 import { handleEngineMcp } from './enginemcp.ts';
 import { runMigrations } from './migrate.ts';
-import { DATA_DIR, broadcast, getTask, indexPrs, isHiddenTask, listTasks, onChange } from './store.ts';
+import { DATA_DIR, broadcast, getTask, indexPrs, isHiddenTask, listTasks, onChange, sanitizeTaskForClient } from './store.ts';
 import { syncOfferCard } from './handover.ts';
 import { attachTerminal } from './terminal.ts';
 import { startMobile } from './mobile.ts';
@@ -417,16 +417,17 @@ const ownerOf = (taskId: string) => getTask(taskId)?.owner;
  *  opens it (GET /api/tasks/<id>). */
 const sentCommands = new Map<string, unknown>();
 function liveTask(msg: unknown): unknown {
-  const m = msg as { type?: string; id?: string; task?: { id: string; commands?: unknown[] } };
+  const m = msg as { type?: string; id?: string; task?: { id: string; commands?: unknown[]; relay?: unknown } };
   if (m.type === 'task-deleted' && m.id) sentCommands.delete(m.id);
   if (m.type !== 'task' || !m.task) return msg;
-  const now = m.task.commands?.length ? m.task.commands : undefined;
-  if (sentCommands.get(m.task.id) === now && sentCommands.has(m.task.id)) {
-    const { commands: _, ...rest } = m.task;
+  const safeTask = sanitizeTaskForClient(m.task);
+  const now = safeTask.commands?.length ? safeTask.commands : undefined;
+  if (sentCommands.get(safeTask.id) === now && sentCommands.has(safeTask.id)) {
+    const { commands: _, ...rest } = safeTask;
     return { ...m, task: rest };
   }
-  sentCommands.set(m.task.id, now);
-  return now ? msg : { ...m, task: { ...m.task, commands: [] } };
+  sentCommands.set(safeTask.id, now);
+  return now ? { ...m, task: safeTask } : { ...m, task: { ...safeTask, commands: [] } };
 }
 onChange((msg) => {
   // The WhatsApp chat's task and events reach only its owner's app (it opens from Bots there).
