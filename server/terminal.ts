@@ -78,14 +78,22 @@ export function openTerminal(opts: {
   if (opts.command) term.buffer = `\x1b[2m$ ${opts.command}\x1b[0m\r\n`;
   proc.onData((d) => {
     term.buffer = (term.buffer + d).slice(-MAX_BUFFER);
-    for (const s of term.sockets) s.send(JSON.stringify({ type: 'data', data: d }));
+    for (const s of term.sockets) {
+      try {
+        s.send(JSON.stringify({ type: 'data', data: d }));
+      } catch {}
+    }
   });
   proc.onExit(({ exitCode }) => {
     term.exitCode = exitCode;
     armIdle(term);
     const note = `\r\n\x1b[2m[exited with code ${exitCode}]\x1b[0m\r\n`;
     term.buffer += note;
-    for (const s of term.sockets) s.send(JSON.stringify({ type: 'exit', code: exitCode, data: note }));
+    for (const s of term.sockets) {
+      try {
+        s.send(JSON.stringify({ type: 'exit', code: exitCode, data: note }));
+      } catch {}
+    }
     term.onExit?.(exitCode, term.buffer);
     setTimeout(() => terms.delete(term.id), 30 * 60_000).unref();
   });
@@ -129,11 +137,75 @@ export function killTerminal(id: string) {
   term.idle = null;
   // Another user's processes: only the wrapper can end them (the whole unit).
   if (term.unit) stopRunAs(term.unit).catch((e) => console.error(String(e)));
-  term.proc.kill();
+  try {
+    term.proc.kill();
+  } catch {}
   // A program that ignores SIGHUP still goes.
   setTimeout(() => {
-    if (term.exitCode === null) term.proc.kill('SIGKILL');
+    if (term.exitCode === null) {
+      try {
+        term.proc.kill('SIGKILL');
+      } catch {}
+    }
   }, 5000).unref();
+}
+
+/** Stop every running terminal during server shutdown so PTYs and multiplayer units do not linger. */
+export async function stopAllTerminals(
+  timeoutMs = 3_000,
+  stopUnit: (unit: string) => Promise<void> = stopRunAs,
+): Promise<void> {
+  const unitStops: Promise<void>[] = [];
+  for (const term of terms.values()) {
+    if (term.idle) {
+      clearTimeout(term.idle);
+      term.idle = null;
+    }
+    for (const s of term.sockets) {
+      try {
+        s.close();
+      } catch {}
+    }
+    term.sockets.clear();
+    if (term.exitCode !== null) continue;
+    if (term.unit) {
+      unitStops.push(stopUnit(term.unit).catch((e) => console.error(String(e))));
+    }
+    try {
+      term.proc.kill();
+    } catch {}
+  }
+  if (unitStops.length) {
+    await Promise.race([
+      Promise.allSettled(unitStops),
+      new Promise<void>((r) => setTimeout(r, timeoutMs).unref()),
+    ]);
+  }
+}
+
+/** Register a synthetic terminal for unit testing shutdown cleanup. */
+export function registerTerminalForTest(entry: {
+  id: string;
+  taskId?: string | null;
+  unit?: string | null;
+  proc: Pick<pty.IPty, 'kill'>;
+  socket?: Pick<WebSocket, 'close'>;
+}): () => void {
+  const sockets = new Set<WebSocket>();
+  if (entry.socket) sockets.add(entry.socket as WebSocket);
+  const term: Term = {
+    id: entry.id,
+    taskId: entry.taskId ?? null,
+    person: null,
+    unit: entry.unit ?? null,
+    proc: entry.proc as pty.IPty,
+    buffer: '',
+    exitCode: null,
+    sockets,
+    idle: null,
+  };
+  terms.set(entry.id, term);
+  return () => terms.delete(entry.id);
 }
 
 /** Kill every running terminal of a task. */
