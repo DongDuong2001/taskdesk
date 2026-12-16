@@ -125,9 +125,14 @@ export async function solveInHeaded(url: string, o: SolverOpts): Promise<Result>
       ...(o.sandbox ? [] : ['--no-sandbox']),
       'about:blank',
     ];
-    chrome = spawn(o.bin, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], env: { ...o.env, DISPLAY: x.display } });
+    chrome = spawn(o.bin, args, {
+      stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+      env: { ...o.env, DISPLAY: x.display },
+      detached: process.platform !== 'win32',
+    });
     const transport = new PipeTransport(chrome.stdio[3] as NodeJS.WritableStream, chrome.stdio[4] as NodeJS.ReadableStream);
     const cdp = new CdpCaller((t) => transport.send(t));
+    attachHelperErrorHandler(chrome, cdp);
     transport.on('message', (m: string) => cdp.receive(m));
     transport.on('close', () => cdp.failAll('the helper browser exited'));
     await cdp.call('Browser.getVersion', {}, undefined, 20_000);
@@ -177,14 +182,36 @@ export async function solveInHeaded(url: string, o: SolverOpts): Promise<Result>
     }
     return { ok: false, why: `still on the check after 60 s (${clicks} click(s))`, cookies: [] };
   } finally {
-    try {
-      chrome?.kill('SIGKILL');
-    } catch {}
-    try {
-      xvfb?.kill('SIGKILL');
-    } catch {}
-    setTimeout(() => fs.rmSync(dir, { recursive: true, force: true }), 2_000);
+    stopHelperProcess(chrome, true);
+    stopHelperProcess(xvfb, false);
+    setTimeout(() => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {}
+    }, 2_000).unref();
   }
+}
+
+/** Attaches an error listener so a helper browser spawn failure rejects pending CDP calls instead of crashing. */
+export function attachHelperErrorHandler(
+  proc: { on: (event: 'error', cb: (e: Error) => void) => unknown },
+  cdp: { failAll: (why: string) => void },
+) {
+  proc.on('error', (e) => cdp.failAll(`helper browser failed: ${e.message}`));
+}
+
+/** Terminates a helper process (and its process group when detached), escalating to SIGKILL if needed. */
+export function stopHelperProcess(proc: ChildProcess | null, useProcessGroup: boolean) {
+  if (!proc) return;
+  const pid = proc.pid;
+  const killTarget = (sig: NodeJS.Signals) => {
+    try {
+      if (useProcessGroup && pid && process.platform !== 'win32') process.kill(-pid, sig);
+      else proc.kill(sig);
+    } catch {}
+  };
+  killTarget('SIGTERM');
+  setTimeout(() => killTarget('SIGKILL'), 1_000).unref();
 }
 
 /** Per site: one solve at a time, and at most 3 in 10 minutes (a check that keeps coming back is not looped on). */
