@@ -250,7 +250,7 @@
       "Load it now"
     ],
     "decision": "Previously approved in settings.actions.json at 1d3cab0e2",
-    "review": "Spanish (#4242) and French (#4050) localizations only translates existing desktop update menu and dialog labels in electron/i18n.cjs; desktop restart/reload updates and store-based phone updates are unchanged."
+    "review": "2026-12-17: update:now now answers only the app's own page (fromTaskdesk). Update Now is still the computer action; the phone apps still update through their store. Spanish (#4242) and French (#4050) localizations only translate existing desktop update menu and dialog labels in electron/i18n.cjs; desktop restart/reload updates and store-based phone updates are unchanged."
   },
   "settings.notifications.system-sound": {
     "on": [

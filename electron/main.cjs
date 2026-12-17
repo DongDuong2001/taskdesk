@@ -734,11 +734,15 @@ ipcMain.handle('update:set-channel', (e, channel) => {
   if (!fromTaskdesk(e)) throw new Error('not allowed');
   return updater.setUpdateChannel(String(channel));
 });
-ipcMain.handle('update:now', () => new Promise((resolve) => updateNow(resolve)));
+ipcMain.handle('update:now', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
+  return new Promise((resolve) => updateNow(resolve));
+});
 // The welcome tour's "About you" step (and the end of the tour): start at login from now on. Only on the Mac does it
 // need the page: there macOS shows a notice when the item is added, and the tour says so right before. Windows (at
 // start, through Squirrel) and Linux (XDG autostart, linux.cjs) set it up quietly by themselves.
-ipcMain.handle('app:start-at-login', () => {
+ipcMain.handle('app:start-at-login', (e) => {
+  if (!fromTaskdesk(e)) throw new Error('not allowed');
   if (!MAC || !app.getPath('exe').includes('/Applications/')) return false;
   if (!app.getLoginItemSettings().openAtLogin) app.setLoginItemSettings({ openAtLogin: true });
   return true;
