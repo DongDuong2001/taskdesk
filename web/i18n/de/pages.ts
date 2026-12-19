@@ -459,6 +459,7 @@ export const DE_PAGES: Record<string, string> = {
   '{n} subagents running': '{n} Subagenten laufen',
   '{n} too long': '{n} zu lang',
   '{n} tools': '{n} Tools',
+  '1 tool': '1 Tool',
   '{n} versions': '{n} Versionen',
   '{n} waiting chat goes on.': '{n} wartender Chat geht weiter.',
   '{n} waiting chats go on.': '{n} wartende Chats gehen weiter.',
