@@ -184,6 +184,18 @@ extension Store {
         }
     }
 
+    func addTodoGroup(_ name: String) async -> TodoGroup? {
+        guard let api else { return nil }
+        do {
+            let group = try await api.addTodoGroup(name)
+            await refresh()
+            return group
+        } catch {
+            notice = error.localizedDescription
+            return nil
+        }
+    }
+
     func deleteTodoGroup(_ id: String) async -> Bool {
         guard let api else { return false }
         do {
@@ -283,7 +295,7 @@ struct TodoGroupChips: View {
                 let n = name.trimmingCharacters(in: .whitespaces)
                 name = ""
                 guard !n.isEmpty else { return }
-                Task { if let g = try? await store.api?.addTodoGroup(n) { filter = g.id }; await store.refresh() }
+                Task { if let g = await store.addTodoGroup(n) { filter = g.id } }
             }
             Button(tr("Cancel"), role: .cancel) { name = "" }
         }
@@ -407,7 +419,7 @@ struct TodoEditor: View {
                     let n = groupName.trimmingCharacters(in: .whitespaces)
                     groupName = ""
                     guard !n.isEmpty else { return }
-                    Task { if let g = try? await store.api?.addTodoGroup(n) { store.todoGroups.append(g); group = g.id } }
+                    Task { if let g = await store.addTodoGroup(n) { if !store.todoGroups.contains(where: { $0.id == g.id }) { store.todoGroups.append(g) }; group = g.id } }
                 }
                 Button(tr("Cancel"), role: .cancel) { groupName = "" }
             }
