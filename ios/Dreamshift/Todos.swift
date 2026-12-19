@@ -184,6 +184,18 @@ extension Store {
         }
     }
 
+    func deleteTodoGroup(_ id: String) async -> Bool {
+        guard let api else { return false }
+        do {
+            try await api.deleteTodoGroup(id)
+            await refresh()
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
+    }
+
     /// The live task an agent does this to-do in: in the list and not archived.
     func agentTask(of e: TodoEntry) -> TaskItem? { e.agentTask.flatMap { task($0) }.flatMap { $0.status == "archived" ? nil : $0 } }
 
@@ -251,7 +263,7 @@ struct TodoGroupChips: View {
                                 let next = ((colors.firstIndex(of: g.color) ?? -1) + 1) % colors.count
                                 saveGroup(g, name: g.name, color: colors[next])
                             }
-                            Button(role: .destructive) { Task { try? await store.api?.deleteTodoGroup(g.id); if filter == g.id { filter = "all" }; await store.refresh() } } label: { Label(tr("Remove group (its to-dos stay)"), systemImage: "trash") }
+                            Button(role: .destructive) { Task { if await store.deleteTodoGroup(g.id), filter == g.id { filter = "all" } } } label: { Label(tr("Remove group (its to-dos stay)"), systemImage: "trash") }
                         }
                 }
                 Chip(action: { adding = true }) { Image(systemName: "plus").iconSize(.small, weight: .semibold) }
