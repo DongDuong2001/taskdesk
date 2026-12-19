@@ -91,7 +91,7 @@ function AgentDetails({ agents }: { agents: Subagent[] }) {
         const facts = [
           elapsed,
           agent.type && agent.type !== 'general-purpose' ? agent.type : null,
-          agent.toolUses ? tr('{n} tools', { n: agent.toolUses }) : null,
+          agent.toolUses ? (agent.toolUses === 1 ? tr('1 tool') : tr('{n} tools', { n: agent.toolUses })) : null,
           agent.tokens ? tr('{n} tokens', { n: kTok(agent.tokens) }) : null,
         ].filter(Boolean);
         const badgeTone = agent.status === 'running' || agent.status === 'completed' ? 'ok' : agent.status === 'failed' ? 'off' : '';
