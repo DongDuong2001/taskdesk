@@ -501,6 +501,9 @@ export function csvDate(s: string, dayFirst = false, tz?: string | null): string
     const zoned = /\d:\d/.test(v) && /(?:[+-]\d{2}:?\d{2}\b|\b(?:utc|gmt|z|[ecmp][sd]t)\b)/i.test(v);
     if (zoned) return dayInZone(t, tz);
     const d = new Date(t);
+    // Date.parse rolls "30 Feb" into March: the day has to be one that was written.
+    const days = numbers.filter((n) => n.length <= 2);
+    if (days.length && !days.some((n) => Number(n) === d.getDate())) return null;
     return ymd(d.getFullYear(), d.getMonth() + 1, d.getDate());
   }
   return null;
