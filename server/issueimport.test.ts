@@ -241,6 +241,7 @@ test('CSV: separators, quotes, the columns of Jira, Asana and Trello, dates and 
     ['2027-02-29', '04/31/2027', '31.04.2027', '30/Feb/27', '1900-02-29'].map((d) => csvDate(d)),
     [null, null, null, null, null],
   );
+  assert.deepEqual(['30 Feb', '31 April', 'Apr 31, 2026', 'Mon, 30 Feb 2026'].map((d) => csvDate(d)), [null, null, null, null], 'also with the month as a name');
   assert.equal(csvDate('29/Feb/28'), '2028-02-29');
   assert.equal(csvDate('2000-02-29'), '2000-02-29');
   assert.equal(dayFirstDates(['', '05/01/2026', '16/12/2026']), true);
