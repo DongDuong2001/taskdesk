@@ -343,6 +343,9 @@ export function kindOf(task: Pick<Task, 'pending'>, events: ReturnType<typeof ge
   return 'question';
 }
 
+/** An answer a push can still carry: Apple and Google refuse a whole push over 4 KB. */
+const fits = (answer: string) => (Buffer.byteLength(JSON.stringify(answer)) <= 900 ? answer : undefined);
+
 /**
  * What a notification can answer without opening the app (the actions in ios Push.swift): the open question with its
  * first option (the agent's recommendation; not a reminder option), or a done card.
@@ -356,7 +359,7 @@ export function cardOf(task: Pick<Task, 'pending' | 'asking'>, events: ReturnTyp
     // Nor a card with several questions: one tap would answer only the first.
     // Nor a merge, split or Mac proposal, or an agent's GitHub draft (report): never answered blind from the lock screen.
     // Nor an approval card: only the passkey on its page answers it.
-    return first && !open.input && !open.more?.length && !open.proposal && !open.report && !open.approval ? { kind: 'ask', askId: open.id, answer: first.reply ?? first.label, answerLabel: first.label } : { kind: 'ask', askId: open.id };
+    return first && !open.input && !open.more?.length && !open.proposal && !open.report && !open.approval ? { kind: 'ask', askId: open.id, answer: fits(first.reply ?? first.label), answerLabel: first.label } : { kind: 'ask', askId: open.id };
   }
   return task.pending === 'done' ? { kind: 'done' } : null;
 }
@@ -595,7 +598,7 @@ export function webActions(card: Card, person: string | null): Pick<WebNote, 'ac
     return out === text ? text.replace(/##[^#]+$/, '') : out;
   };
   const actions: NonNullable<WebNote['actions']> = [];
-  const recommended = card?.kind === 'ask' && card.answer && Buffer.byteLength(JSON.stringify(card.answer)) <= 900 ? card : null;
+  const recommended = card?.kind === 'ask' && card.answer && fits(card.answer) ? card : null;
   if (recommended) actions.push({ action: 'answer', title: title('Send the recommended answer') });
   if (card?.kind === 'done') actions.push({ action: 'archive', title: title('Archive##verb') });
   actions.push({ action: 'remind', title: title('Remind in 1 hour') }, { action: 'reply', title: title('Reply') });
