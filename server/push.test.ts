@@ -121,6 +121,8 @@ test('cardOf: the open question and its first real option answer from the notifi
   assert.deepEqual(cardOf({ pending: 'ask', asking: true } as never, [ask({ options: [{ label: 'Split' }], proposal: { kind: 'split' } })] as never), { kind: 'ask', askId: 'a1' });
   // An agent's GitHub draft posts in public: the person reads its text on the card first.
   assert.deepEqual(cardOf({ pending: 'ask' } as never, [ask({ options: [{ label: 'Report it (via GitHub)', reply: 'report-send' }, { label: 'Not now', reply: 'report-no' }], report: 'r1' })] as never), { kind: 'ask', askId: 'a1' });
+  // A very long reply would put the push over Apple's and Google's 4 KB, and the phone would get none at all.
+  assert.deepEqual(cardOf({ pending: 'ask' } as never, [ask({ options: [{ label: 'Ship', reply: 'ü'.repeat(2500) }] })] as never), { kind: 'ask', askId: 'a1', answer: undefined, answerLabel: 'Ship' });
   // Answered or closed cards do not count; a done card does.
   assert.equal(cardOf({ pending: 'ask' } as never, [ask({ options: opts, answered: true })] as never), null);
   assert.deepEqual(cardOf({ pending: 'done' } as never, []), { kind: 'done' });
